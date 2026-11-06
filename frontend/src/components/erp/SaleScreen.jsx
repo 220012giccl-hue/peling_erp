@@ -145,7 +145,7 @@ const SaleScreen = ({ saleType }) => {
             </div>
           </div>
 
-          <div style={{ ...card, padding: 0 }}>
+          <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ background: 'var(--bg-body)', color: 'var(--text-muted)', fontSize: 11, textAlign: 'left' }}>
                 <th style={{ padding: 10 }}>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>Disc %</th><th style={{ textAlign: 'right', padding: 10 }}>Amount</th><th />

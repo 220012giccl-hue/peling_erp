@@ -93,8 +93,9 @@ table th { color: var(--text-muted); }
   .erp-page > header > div:last-child > * { flex: 1 1 140px; }
   .erp-page > header > div:last-child button { justify-content: center; }
   /* every inline multi-column grid stacks on phones */
-  #root [style*="grid-template-columns"] { grid-template-columns: 1fr !important; }
-  #root .keep-grid[style*="grid-template-columns"] { grid-template-columns: repeat(2, 1fr) !important; }
+  #root [style*="grid-template-columns"], .erp-modal [style*="grid-template-columns"] { grid-template-columns: 1fr !important; }
+  #root .keep-grid[style*="grid-template-columns"], .erp-modal .keep-grid[style*="grid-template-columns"] { grid-template-columns: repeat(2, 1fr) !important; }
+  .erp-modal { width: 100% !important; }
   /* fixed-width filter inputs stretch */
   .erp-page > header input[style*="width"], .erp-page > header select[style*="width"], .erp-modal input[style*="width"], .erp-modal select[style*="width"] { width: 100% !important; max-width: 100% !important; }
   /* old pages used padding: 40px inline */

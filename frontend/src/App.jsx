@@ -252,7 +252,7 @@ function AppContent() {
       ================================================== */}
 
       <div
-        className={`erp-main flex-1 flex flex-col relative z-0 ${isRTL ? 'rtl' : ''}`}
+        className={`erp-main flex-1 flex flex-col relative ${isRTL ? 'rtl' : ''}`}
         style={undefined}
       >
 

@@ -1,6 +1,7 @@
 // Shared pieces for the multi-warehouse screens: money/qty format, data loading,
 // a simple table, tabs, an item picker (search size + unit + qty) and the approval prompt.
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
@@ -149,8 +150,8 @@ export const ApprovalPrompt = ({ pending, onRetry, onClose }) => {
     return () => clearInterval(t);
   }, [pending]);
   if (!pending) return null;
-  return (
-    <div style={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1200, width: 380, ...card, boxShadow: '0 12px 40px rgba(0,0,0,0.18)' }}>
+  return createPortal(
+    <div style={{ position: 'fixed', bottom: 24, right: 24, zIndex: 1200, width: 'min(380px, calc(100vw - 32px))', ...card, boxShadow: '0 12px 40px rgba(0,0,0,0.18)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
         <b>Approval needed</b>
         <button onClick={onClose} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}><X size={18} /></button>
@@ -158,7 +159,8 @@ export const ApprovalPrompt = ({ pending, onRetry, onClose }) => {
       <div style={{ fontSize: 13, marginBottom: 12 }}>{pending.message}</div>
       <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 12 }}>Status: <Status value={status} /></div>
       <Button disabled={status !== 'approved'} onClick={() => onRetry(pending)}>Continue with approval</Button>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

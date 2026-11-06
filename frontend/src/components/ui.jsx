@@ -1,5 +1,6 @@
 // Small shared building blocks for the admin screens (same look as the rest of the app).
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X } from 'lucide-react';
 
@@ -55,7 +56,7 @@ export const Badge = ({ color = '#475569', bg = '#f1f5f9', children }) => (
   <span style={{ padding: '3px 10px', borderRadius: 999, background: bg, color, fontSize: 11, fontWeight: 800, whiteSpace: 'nowrap' }}>{children}</span>
 );
 
-export const Modal = ({ open, onClose, title, width = 560, children }) => (
+export const Modal = ({ open, onClose, title, width = 560, children }) => createPortal(
   <AnimatePresence>
     {open && (
       <div className="erp-modal-wrap" style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
@@ -71,7 +72,8 @@ export const Modal = ({ open, onClose, title, width = 560, children }) => (
         </motion.div>
       </div>
     )}
-  </AnimatePresence>
+  </AnimatePresence>,
+  document.body,
 );
 
 export const Notice = ({ type = 'info', children }) => {
