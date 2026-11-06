@@ -33,7 +33,7 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - Old single-store routes (`/api/sales, inventory, suppliers, returns, customers, public, rides, manager, expenses, reports, settings`) answer 410 unless `LEGACY_PORTAL=1`. Their frontend pages were removed from App.jsx (old URLs redirect). HR pages stay.
 - Daily jobs: `npm run db:backup` (mysqldump → backend/backups, keeps 30), `npm run stock:check`; `scripts/windows-schedule.ps1` registers both in Task Scheduler.
 - Sockets: server emits `erp:notify` on approval request/decision and gate pass issue; `NotificationCenter.jsx` listens and refreshes.
-- Branch: `feature/multi-warehouse-rbac` — committed 2026-11-06 (538eba7). Not merged to `main`, not pushed.
+- Branch `feature/multi-warehouse-rbac` merged into `main` on 2026-11-06 (ade6352). Push to GitHub failed: the remote repo belongs to another account (403 for the local git user).
 
 ## Code map (backend)
 - `rbac/catalog.js` permission catalogue + default roles/limits · `services/permissionService.js` effective rights, `canManageUser`, `canAssignRole` · `middleware/auth.js` (sessions, must-change-password), `warehouseScope.js` (header `X-Warehouse-Id`, `all` for owner/admin), `permit.js`
@@ -58,4 +58,4 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - Old customer portal is switched off (LEGACY_PORTAL). A new online-order flow on `invoices` is future work.
 - Deployment: `SERVE_FRONTEND=1` makes the API serve `frontend/dist`; README has the server/LAN steps (pm2, firewall, Caddy for HTTPS). Not yet installed on a real server.
 - `vite.config.js` reads `API_PORT` (default 5002) so a second backend can be tested on another port.
-- Merge to `main` / push when the owner is ready.
+- Push to GitHub once the owner grants access to the repo (or changes the remote).
