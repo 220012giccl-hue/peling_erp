@@ -105,6 +105,7 @@ app.use('/api/cash', require('./routes/cash'));
 app.use('/api/approvals', require('./routes/approvals'));
 app.use('/api/business', require('./routes/business'));
 app.use('/api/analytics', require('./routes/analytics'));
+app.use('/api/analytics/reports', require('./routes/moreReports'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/shifts', require('./routes/shifts'));
 app.use('/api/manager', require('./routes/manager'));

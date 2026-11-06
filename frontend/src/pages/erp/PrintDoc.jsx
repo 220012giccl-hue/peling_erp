@@ -15,7 +15,8 @@ const PAGE = {
 const PrintDoc = () => {
   const { docType, id } = useParams();
   const [params] = useSearchParams();
-  const layout = PAGE[params.get('layout')] ? params.get('layout') : 'a4';
+  const [prefLayout, setPrefLayout] = useState(null);
+  const layout = PAGE[params.get('layout')] ? params.get('layout') : (prefLayout || 'a4');
   const [doc, setDoc] = useState(null);
   const [biz, setBiz] = useState({});
   const [settings, setSettings] = useState({});
@@ -24,16 +25,20 @@ const PrintDoc = () => {
 
   useEffect(() => {
     const url = docType === 'invoice' ? `/selling/invoices/${id}` : docType === 'gatepass' ? `/gate-passes/${id}` : `/selling/quotations/${id}`;
-    Promise.all([erp.get(url), erp.get('/business/profile'), erp.get('/business/settings')])
-      .then(async ([d, b, s]) => {
+    Promise.all([erp.get(url), erp.get('/business/profile'), erp.get('/business/settings'), erp.get('/business/print-preferences').catch(() => ({ data: [] }))])
+      .then(async ([d, b, s, pr]) => {
         setDoc(d.data); setBiz(b.data); setSettings(s.data);
+        // Layout follows the printer the user picked in Business settings (D13).
+        const prefKey = docType === 'invoice' ? `invoice_${d.data.saleType}` : docType;
+        const pref = pr.data.find(x => x.docType === prefKey)?.layout;
+        setPrefLayout(pref || (docType === 'invoice' && d.data.saleType === 'retail' ? 'thermal80' : docType === 'gatepass' ? 'a5' : 'a4'));
         const pass = docType === 'gatepass' ? d.data : d.data.gatePasses?.find(g => g.status !== 'cancelled');
         if (pass?.qrToken) setQr(await QRCode.toDataURL(pass.qrToken, { margin: 1, width: 160 }));
       })
       .catch(e => setError(e.response?.data?.message || 'Cannot load document'));
   }, [docType, id]);
 
-  useEffect(() => { if (doc) setTimeout(() => window.print(), 400); }, [doc]);
+  useEffect(() => { if (doc && prefLayout) setTimeout(() => window.print(), 400); }, [doc, prefLayout]);
 
   if (error) return <div style={{ padding: 30 }}>{error}</div>;
   if (!doc) return <div style={{ padding: 30 }}>Loading...</div>;
@@ -102,7 +107,9 @@ const PrintDoc = () => {
             ))}
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: p.font + 3, borderTop: '1px solid #000', marginTop: 4 }}><span>Total</span><span>{money(doc.grandTotal)}</span></div>
             {isInvoice && <>
+              {Number(doc.returnedAmount) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Returned</span><span>- {money(doc.returnedAmount)}</span></div>}
               <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Received</span><span>{money(doc.receivedAmount)}</span></div>
+              {Number(doc.refundedAmount) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span>Refunded</span><span>- {money(doc.refundedAmount)}</span></div>}
               {Number(doc.dueAmount) > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800 }}><span>Balance due</span><span>{money(doc.dueAmount)}</span></div>}
             </>}
           </div>

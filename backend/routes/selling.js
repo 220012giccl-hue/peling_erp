@@ -355,19 +355,25 @@ router.post('/returns/:id/receive', permit.any(['sreturn.create', 'sreturn.appro
   const inv = await Invoice.findByPk(ret.invoiceId, { transaction: t, lock: t.LOCK.UPDATE });
   await ledgerService.post({ partyType: 'customer', partyId: ret.customerId, warehouseId: ret.warehouseId, docType: 'sale_return', docId: ret.id, docNo: ret.docNo,
     credit: Number(ret.totalAmount), narration: `Return on ${inv.docNo}` }, t);
-  // Reduce what is still due first; the rest was already paid.
+  // Invoice total stays as billed; the return is tracked separately.
+  // due = grandTotal - returned - received + refunded  (checked daily by stockCheckService).
   const amtP = toP(ret.totalAmount);
   const fromDueP = Math.min(amtP, toP(inv.dueAmount));
-  const newGrandP = toP(inv.grandTotal) - amtP;
-  const newDueP = toP(inv.dueAmount) - fromDueP;
-  await inv.update({ grandTotal: fromP(newGrandP), dueAmount: fromP(newDueP), paymentStatus: newDueP <= 0 ? 'paid' : (toP(inv.receivedAmount) > 0 ? 'partly_paid' : 'credit') }, { transaction: t });
-  const refundP = amtP - fromDueP;
+  const refundP = amtP - fromDueP; // part that was already paid
+  const returnedCostP = ret.Items.filter(i => i.restock).reduce((acc, i) => acc + Math.round(Number(i.qtyPcs) * toP(i.unitCost)), 0);
+  let refundedP = toP(inv.refundedAmount);
   if (refundP > 0 && ret.notes === 'refund') {
     const account = await cashService.defaultAccount(ret.warehouseId, t);
     await cashService.post({ warehouseId: ret.warehouseId, cashAccountId: account.id, direction: 'out', amount: fromP(refundP), refType: 'refund', refId: ret.id, refNo: ret.docNo, narration: 'Sale return refund', userId: req.user.id }, t);
     await ledgerService.post({ partyType: 'customer', partyId: ret.customerId, warehouseId: ret.warehouseId, docType: 'refund', docId: ret.id, docNo: ret.docNo, debit: fromP(refundP), narration: 'Cash refund' }, t);
     await ret.update({ refundAmount: fromP(refundP) }, { transaction: t });
+    refundedP += refundP;
   }
+  // Without a cash refund the overpaid part stays as the customer's credit in the ledger.
+  const returnedP = toP(inv.returnedAmount) + amtP;
+  const newDueP = toP(inv.grandTotal) - returnedP - toP(inv.receivedAmount) + refundedP;
+  await inv.update({ returnedAmount: fromP(returnedP), refundedAmount: fromP(refundedP), returnedCost: fromP(toP(inv.returnedCost) + returnedCostP),
+    dueAmount: fromP(Math.max(newDueP, 0)), paymentStatus: newDueP <= 0 ? 'paid' : (toP(inv.receivedAmount) > 0 ? 'partly_paid' : 'credit') }, { transaction: t });
   if (ret.gatePassId) await GatePass.update({ status: 'verified', verifiedBy: req.user.id, verifiedAt: new Date() }, { where: { id: ret.gatePassId, status: 'issued' }, transaction: t });
   await ret.update({ status: 'received', receivedBy: req.user.id }, { transaction: t });
   return ret;

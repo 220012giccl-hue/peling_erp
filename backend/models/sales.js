@@ -47,6 +47,9 @@ const Invoice = define('Invoice', 'invoices', {
   roundOff: T.money(),
   costTotal: T.money(), // sum of unitCost × qty at time of sale (profit)
   receivedAmount: T.money(), // POSTED receipts only (D14)
+  returnedAmount: T.money(), // value of goods returned (grandTotal stays the original)
+  refundedAmount: T.money(), // cash given back on returns
+  returnedCost: T.money(), // cost of returned goods put back to stock
   dueAmount: T.money(),
   paymentStatus: T.enum(['credit', 'partly_paid', 'paid'], 'credit'),
   deliveryStatus: T.enum(['pending', 'partly_delivered', 'delivered'], 'pending'),

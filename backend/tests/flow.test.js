@@ -206,6 +206,11 @@ test('sale return → approved → received puts stock back and credits customer
   expect(rec.body.status).toBe('received');
   expect(Number(rec.body.refundAmount)).toBe(950);
   expect(await stockOf(ids.lhr, ids.variant)).toBe(36);
+  const after = await api().get(`/api/selling/invoices/${ids.retailInv}`).set(as('head', ids.lhr));
+  expect(Number(after.body.grandTotal)).toBe(2850);
+  expect(Number(after.body.returnedAmount)).toBe(950);
+  expect(Number(after.body.refundedAmount)).toBe(950);
+  expect(Number(after.body.dueAmount)).toBe(0);
 });
 
 test('cancel before goods leave restores stock and reverses the receipt', async () => {
@@ -253,4 +258,12 @@ test('stock equals the sum of movements everywhere; owner sees all warehouses', 
   expect(all.body.total.salesBooked).toBeCloseTo(sum, 2);
   const headAll = await api().get('/api/analytics/dashboard').set(as('head', 'all'));
   expect(headAll.status).toBe(403);
+  const check = await api().get('/api/stock/check').set(as('owner', 'all'));
+  expect(check.status).toBe(200);
+  expect(check.body.problems).toEqual([]);
+  for (const key of ['sales-summary', 'profit-by-invoice', 'below-cost-sales', 'pending-deliveries', 'open-purchase-orders', 'low-stock', 'slow-stock', 'transfer-register', 'credit-limit-breaches', 'day-close', 'audit-log', 'price-history', 'approvals-log', 'stock-adjustments', 'in-transit', 'overdue-returnables', 'gate-by-vehicle', 'rejected-gate-passes', 'unbilled-grns', 'bill-rate-differences', 'cancelled-invoices', 'sales-by-product', 'purchase-summary', 'profit-summary']) {
+    const r = await api().get(`/api/analytics/reports/${key}`).set(as('owner', 'all'));
+    expect([key, r.status]).toEqual([key, 200]);
+    expect(Array.isArray(r.body)).toBe(true);
+  }
 });

@@ -33,15 +33,15 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
   const s = (a) => scope(req, a);
   const r = (a, extra = {}) => ({ from, to, today, wids: s(a).wids, ...extra });
 
-  const booked = await q(`SELECT i.warehouseId, i.saleType, COUNT(*) cnt, SUM(i.grandTotal) total,
-      SUM(i.subTotal - i.discountTotal + i.extraCharges - i.costTotal) profit,
-      SUM(CASE WHEN i.invoiceDate >= :today THEN i.grandTotal ELSE 0 END) todayTotal
+  const booked = await q(`SELECT i.warehouseId, i.saleType, COUNT(*) cnt, SUM(i.grandTotal - i.returnedAmount) total,
+      SUM(i.subTotal - i.discountTotal + i.extraCharges - i.costTotal - i.returnedAmount + i.returnedCost) profit,
+      SUM(CASE WHEN i.invoiceDate >= :today THEN i.grandTotal - i.returnedAmount ELSE 0 END) todayTotal
     FROM invoices i WHERE i.status='posted' AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause}
     GROUP BY i.warehouseId, i.saleType`, r('i'));
 
   const received = await q(`SELECT r.warehouseId, i.saleType, SUM(a.amount) total,
       SUM(CASE WHEN r.postedAt >= :today THEN a.amount ELSE 0 END) todayTotal,
-      SUM(a.amount * (i.subTotal - i.discountTotal + i.extraCharges - i.costTotal) / NULLIF(i.grandTotal + 0, 0)) realisedProfit
+      SUM(a.amount * (i.subTotal - i.discountTotal + i.extraCharges - i.costTotal - i.returnedAmount + i.returnedCost) / NULLIF(i.grandTotal - i.returnedAmount, 0)) realisedProfit
     FROM receipt_allocations a JOIN customer_receipts r ON r.id=a.receiptId JOIN invoices i ON i.id=a.invoiceId
     WHERE r.status='posted' AND r.postedAt BETWEEN :from AND :to ${s('r').clause}
     GROUP BY r.warehouseId, i.saleType`, r('r'));
@@ -65,9 +65,9 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
   const topProducts = await q(`SELECT p.name, v.sizeLabel, SUM(it.qtyPcs) qtyPcs, SUM(it.lineTotal) total
     FROM invoice_items it JOIN invoices i ON i.id=it.invoiceId JOIN product_variants v ON v.id=it.variantId JOIN products p ON p.id=v.productId
     WHERE i.status='posted' AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause} GROUP BY it.variantId, p.name, v.sizeLabel ORDER BY total DESC LIMIT 10`, r('i'));
-  const topCustomers = await q(`SELECT c.name, SUM(i.grandTotal) total, SUM(i.dueAmount) due FROM invoices i JOIN customers c ON c.id=i.customerId
+  const topCustomers = await q(`SELECT c.name, SUM(i.grandTotal - i.returnedAmount) total, SUM(i.dueAmount) due FROM invoices i JOIN customers c ON c.id=i.customerId
     WHERE i.status='posted' AND c.isWalkIn = 0 AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause} GROUP BY c.id, c.name ORDER BY total DESC LIMIT 10`, r('i'));
-  const topSalesmen = await q(`SELECT u.name, COUNT(*) cnt, SUM(i.grandTotal) total FROM invoices i JOIN users u ON u.id=i.salesmanUserId
+  const topSalesmen = await q(`SELECT u.name, COUNT(*) cnt, SUM(i.grandTotal - i.returnedAmount) total FROM invoices i JOIN users u ON u.id=i.salesmanUserId
     WHERE i.status='posted' AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause} GROUP BY u.id, u.name ORDER BY total DESC LIMIT 10`, r('i'));
   const daily = await q(`SELECT DATE(r.postedAt) day, SUM(r.amount) received FROM customer_receipts r WHERE r.status='posted' AND r.postedAt BETWEEN :from AND :to ${s('r').clause} GROUP BY DATE(r.postedAt) ORDER BY day`, r('r'));
 
@@ -108,8 +108,8 @@ router.get('/reports/sales-register', permit('report.sales'), handle(async (req)
   const { from, to } = period(req);
   const s = scope(req, 'i');
   const rows = await q(`SELECT i.docNo, i.invoiceDate, i.saleType, w.code warehouse, COALESCE(i.customerName, c.name) customer, i.subTotal, i.discountTotal, i.taxTotal,
-      i.extraCharges, i.grandTotal, i.receivedAmount, i.dueAmount, i.paymentStatus, i.deliveryStatus, i.status, i.costTotal,
-      (i.subTotal - i.discountTotal + i.extraCharges - i.costTotal) profit, u.name salesman
+      i.extraCharges, i.grandTotal, i.returnedAmount, i.refundedAmount, i.receivedAmount, i.dueAmount, i.paymentStatus, i.deliveryStatus, i.status, i.costTotal,
+      (i.subTotal - i.discountTotal + i.extraCharges - i.costTotal - i.returnedAmount + i.returnedCost) profit, u.name salesman
     FROM invoices i JOIN customers c ON c.id=i.customerId JOIN warehouses w ON w.id=i.warehouseId LEFT JOIN users u ON u.id=i.salesmanUserId
     WHERE i.status IN ('posted','cancelled') AND i.invoiceDate BETWEEN :from AND :to ${s.clause} ${req.query.saleType ? 'AND i.saleType=:saleType' : ''}
     ORDER BY i.invoiceDate`, { from, to, wids: s.wids, saleType: req.query.saleType });

@@ -214,10 +214,12 @@ const SaleScreen = ({ saleType }) => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {done.change > 0 && <Notice type="info">Return change: {money(done.change)}</Notice>}
             {(done.warnings || []).map((w, i) => <Notice key={i} type="warn">{w}</Notice>)}
-            {['thermal80', 'a5', 'a4'].map(layout => (
-              <Button key={layout} variant={layout === (retail ? 'thermal80' : 'a4') ? 'primary' : 'ghost'} style={{ justifyContent: 'center' }}
-                onClick={() => window.open(`/print/invoice/${done.id}?layout=${layout}`, '_blank')}><Printer size={15} /> Print {layout === 'thermal80' ? 'thermal slip' : layout.toUpperCase()}</Button>
-            ))}
+            <Button style={{ justifyContent: 'center', padding: 14 }} onClick={() => window.open(`/print/invoice/${done.id}`, '_blank')}><Printer size={15} /> Print (my printer)</Button>
+            <div style={{ display: 'flex', gap: 6 }}>
+              {['thermal80', 'a5', 'a4'].map(layout => (
+                <Button key={layout} variant="ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => window.open(`/print/invoice/${done.id}?layout=${layout}`, '_blank')}>{layout === 'thermal80' ? 'Slip' : layout.toUpperCase()}</Button>
+              ))}
+            </div>
             <Button variant="ghost" style={{ justifyContent: 'center' }} onClick={() => navigate(`/invoices?open=${done.id}`)}>Open invoice</Button>
             <Button variant="theme" style={{ justifyContent: 'center' }} onClick={() => setDone(null)}>New sale</Button>
           </div>

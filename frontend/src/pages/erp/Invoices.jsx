@@ -64,6 +64,7 @@ const Invoices = () => {
               <Status value={d.status} /><Status value={d.paymentStatus} /><Status value={d.deliveryStatus} />
               <span style={{ fontWeight: 700 }}>{d.Customer?.isWalkIn ? (d.customerName || 'Walk-in customer') : d.Customer?.name}</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}>
+                <Button style={{ padding: '5px 10px' }} onClick={() => window.open(`/print/invoice/${d.id}`, '_blank')}><Printer size={13} /> Print</Button>
                 {['thermal80', 'a5', 'a4'].map(l => <Button key={l} variant="ghost" style={{ padding: '5px 10px' }} onClick={() => window.open(`/print/invoice/${d.id}?layout=${l}`, '_blank')}><Printer size={13} /> {l === 'thermal80' ? 'Slip' : l.toUpperCase()}</Button>)}
               </span>
             </div>
@@ -75,7 +76,7 @@ const Invoices = () => {
               ...(can('profit.view') ? [{ label: 'Cost /pc', align: 'right', render: r => money(r.unitCost) }] : []),
             ]} />
             <div style={{ display: 'flex', gap: 30, justifyContent: 'flex-end', fontWeight: 800 }}>
-              <span>Total {money(d.grandTotal)}</span><span>Received {money(d.receivedAmount)}</span><span>Due {money(d.dueAmount)}</span>
+              <span>Total {money(d.grandTotal)}</span>{Number(d.returnedAmount) > 0 && <span>Returned {money(d.returnedAmount)}</span>}<span>Received {money(d.receivedAmount)}</span>{Number(d.refundedAmount) > 0 && <span>Refunded {money(d.refundedAmount)}</span>}<span>Due {money(d.dueAmount)}</span>
             </div>
             <div style={{ fontSize: 13 }}><b>Receipts:</b> {d.Allocations.map(a => `${a.CustomerReceipt?.docNo} ${money(a.amount)} (${a.CustomerReceipt?.status})`).join(', ') || 'none'}</div>
             <div style={{ fontSize: 13 }}><b>Gate passes:</b> {d.gatePasses.map(g => `${g.docNo} (${g.status})`).join(', ') || 'none'}</div>

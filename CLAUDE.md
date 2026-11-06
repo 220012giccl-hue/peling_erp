@@ -25,6 +25,7 @@ Built on the existing Node/Express/Sequelize/MySQL + React/Vite stack. The user 
 backend:  cp .env.example .env  (set JWT_SECRET)  → npm run db:setup → npm start   (port 5002)
 frontend: npm run dev   (port 5173, proxies /api → 5002)
 tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests in tests/rbac.test.js + tests/flow.test.js)
+check:    cd backend && npm run stock:check   (daily: stock = movements, dues = receipts; exit 1 on problems)
 ```
 - DB: local XAMPP MariaDB 10.4, root/no password, database `erp_paneling`. Migrations: `backend/migrations/001–004` via Umzug (`db/migrator.js`). **Never** use `sequelize.sync({force})`; the old `seed`/`db:init` scripts were removed on purpose.
 - Owner seeded by migration 002 (`owner@erp.local`, temp password printed once at setup; must change at first login).
@@ -34,7 +35,7 @@ tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests i
 ## Code map (backend)
 - `rbac/catalog.js` permission catalogue + default roles/limits · `services/permissionService.js` effective rights, `canManageUser`, `canAssignRole` · `middleware/auth.js` (sessions, must-change-password), `warehouseScope.js` (header `X-Warehouse-Id`, `all` for owner/admin), `permit.js`
 - `services/stockService.js` — **only** place stock changes (row lock + `stock_movements`) · `pricingService.js` branch→common→derived→retail fallback · `salesService.js` invoices/receipts/credit check · `ledgerService.js` party balances · `cashService.js` · `approvalService.js` · `sequenceService.js` doc numbers `CODE-TYPE-000001` · `gatePassService.js`
-- Routes: `catalog, stock, parties, purchase, selling, transfers, gatepasses, cash, approvals, business, analytics, warehouses, roles, users, auth`. Legacy routes (`sales, inventory, suppliers, returns…`) stay for the old customer portal/HR only; old PO endpoints answer 410.
+- Routes: `catalog, stock, parties, purchase, selling, transfers, gatepasses, cash, approvals, business, analytics, moreReports (31 reports, /api/analytics/reports/<key>), warehouses, roles, users, auth`. `services/stockCheckService.js` = consistency check. Legacy routes (`sales, inventory, suppliers, returns…`) stay for the old customer portal/HR only; old PO endpoints answer 410.
 - `utils/money.js` paisa-safe math · `utils/docMath.js` line totals · `utils/http.js` `handle/tx/protect` (strips cost/profit fields without `cost.view`/`profit.view`).
 
 ## Code map (frontend)
@@ -45,10 +46,13 @@ tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests i
 ## Rules when changing things
 - Read `Multi-Warehouse-Plan.md` status table and update it after finishing a task.
 - Money in paisa, qty in pieces (DECIMAL 14,3); never trust totals from the browser.
+- Sale returns never change `invoices.grandTotal`; use `returnedAmount/refundedAmount/returnedCost`. Reports show sales net of returns (`grandTotal - returnedAmount`).
 - Any new document table: `docNo` from `sequenceService`, `warehouseId`, list filtered by `scopeWhere(req)`.
 - Add a jest test for every new money/stock rule.
 
 ## Still open
 - UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.
 - Old customer portal (`CustomerOrders.jsx`) still writes to legacy `sales`; move to `invoices` later.
+- Live notifications (approval arrived etc.) not sent; `notifications` table unused.
+- Schedule `npm run stock:check` daily (Task Scheduler) and a daily DB backup.
 - Merge to `main` / push when the owner is ready.

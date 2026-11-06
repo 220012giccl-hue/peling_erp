@@ -13,6 +13,7 @@ const sequenceService = require('../services/sequenceService');
 const approvalService = require('../services/approvalService');
 const permissionService = require('../services/permissionService');
 const auditService = require('../services/auditService');
+const stockCheckService = require('../services/stockCheckService');
 const { handle, tx, fail, protect, scopeWhere, writeWarehouse, page } = require('../utils/http');
 const { round3, toP, fromP } = require('../utils/money');
 const router = express.Router();
@@ -59,6 +60,9 @@ router.get('/movements', permit('stock.movements.view'), handle(async (req) => {
   });
   return protect(req, rows);
 }));
+
+// Consistency check (stock = movements, dues = receipts). Also run daily by scripts/check-stock.js.
+router.get('/check', permit.any(['stock.viewAll', 'audit.view']), handle(() => stockCheckService.run()));
 
 // ---------------- adjustments ----------------
 async function lineCost(warehouseId, variantId, transaction) {
