@@ -23,6 +23,9 @@ const Login = () => {
   const [showForgotPass, setShowForgotPass] = useState(false);
 
   React.useEffect(() => {
+    // A stale token from an old session must not be sent from the login page.
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
     import('../api').then(module => {
       module.erp.get('/business/public').then(res => {
         if (res.data?.name) setCompanyName(res.data.name);

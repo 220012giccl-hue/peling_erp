@@ -68,10 +68,14 @@ API.interceptors.response.use(
     }
 
     if (status === 401) {
-      if (!url.includes('/auth/login') && !url.includes('/auth/change-password')) {
+      const hadToken = !!error?.config?.headers?.Authorization;
+      const onLogin = window.location.pathname === '/login';
+      // Only a logged-in session that was ended sends the user back to login. A 401 on the
+      // login page itself (or on a request that carried no token) must never reload the page.
+      if (hadToken && !onLogin && !url.includes('/auth/login') && !url.includes('/auth/change-password')) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-
+        localStorage.removeItem('erp_warehouse');
         window.location.href = '/login';
       }
     }
