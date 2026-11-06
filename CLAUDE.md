@@ -9,6 +9,7 @@ Built on the existing Node/Express/Sequelize/MySQL + React/Vite stack. The user 
 | `Multi-Warehouse-Plan.md` | **The final plan.** Owner decisions D1–D15, every scenario, phases, implementation status table |
 | `Database-Schema.md` | Every table/column, permission catalogue, role ranks, Warehouse Head rules (§3.6) |
 | `Comparison.md` | Old ERP vs the *Billing SaaS Complete Build Guide.docx* (a separate Vyapar-like SaaS idea, not being built) |
+| `ERP-Handbook.md` | **User handbook**: hierarchy, rights/limits, every module scenario step by step, routines, rules. Update it when behaviour changes |
 
 ## Owner decisions that shape the code
 - Items = PVC panels in fixed sizes (L × W) + hardware. Each **size is a variant**; stock kept in **pieces**, a **box = N pieces** (per size). Sold by box (wholesale) or piece (retail).
