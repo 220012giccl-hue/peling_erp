@@ -6,6 +6,7 @@ import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg, Badge } from '../../components/ui';
 import { Table, Tabs, useLoad, money, unitsOf, boxDisplay } from '../../components/erp/common';
+import { tableKeyNav, focusLastRow } from '../../components/erp/keynav';
 
 const emptyVariant = () => ({ lengthValue: '', lengthUnit: 'ft', widthValue: '', widthUnit: 'in', thicknessMm: '', sku: '', barcode: '',
   packUnit: 'box', pcsPerPack: '', retailPiece: '', retailPack: '', wholesalePack: '', wholesalePiece: '', minStock: '' });
@@ -75,6 +76,8 @@ const Items = () => {
   const [error, setError] = useState('');
   const [importResult, setImportResult] = useState(null);
   const [branchEdit, setBranchEdit] = useState(null);
+  const sizesTable = React.useRef(null);
+  const addSize = (col = 0) => { setForm(f => ({ ...f, variants: [...f.variants, emptyVariant()] })); focusLastRow(sizesTable.current, col); };
 
   const save = async (e) => {
     e.preventDefault();
@@ -200,7 +203,7 @@ const Items = () => {
 
       <Modal open={!!form} onClose={() => setForm(null)} title={form?.id ? 'Edit item' : 'Add item'} width={1100}>
         {form && (
-          <form onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <form onSubmit={save} onKeyDown={e => { if (e.key === 'Enter' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'TEXTAREA') e.preventDefault(); }} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {error && <Notice type="error">{error}</Notice>}
             <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1.4fr 1fr', gap: 12 }}>
               <Field label="Item name"><input required style={inputStyle} value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></Field>
@@ -231,7 +234,7 @@ const Items = () => {
 
             <div style={{ fontWeight: 900, color: 'var(--text-main)' }}>Sizes, packing and prices</div>
             <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+              <table ref={sizesTable} onKeyDown={e => tableKeyNav(e, { onLastRow: addSize })} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead><tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}>
                   {['Length', '', 'Width', '', 'SKU (auto)', 'Barcode', 'Pack unit', 'Pcs / pack', 'Retail /pc', 'Retail /pack', 'Wholesale /pack', 'Wholesale /pc', 'Min stock (pcs)', ''].map((h, i) => <th key={i} style={{ padding: 4 }}>{h}</th>)}
                 </tr></thead>
@@ -256,7 +259,7 @@ const Items = () => {
                 </tbody>
               </table>
             </div>
-            <div><Button type="button" variant="ghost" onClick={() => setForm({ ...form, variants: [...form.variants, emptyVariant()] })}><Plus size={14} /> Add size</Button></div>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}><Button type="button" variant="ghost" onClick={() => addSize(0)}><Plus size={14} /> Add size</Button><span style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>Enter = next row (new row on the last one) · ↑ ↓ move between rows · Tab = next column</span></div>
             <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
               Hardware without sizes: leave length/width empty. Pack price empty = pieces × piece price. Wholesale price empty = retail price is used.
             </div>

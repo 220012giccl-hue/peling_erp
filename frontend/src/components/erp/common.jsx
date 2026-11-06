@@ -75,7 +75,7 @@ export const NeedWarehouse = ({ children }) => {
 };
 
 // Search a size by name/SKU/size/barcode; pick unit and qty.
-export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item / size...', autoFocus }) => {
+export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item / size...', autoFocus, inputRef }) => {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const timer = useRef(null);
@@ -98,11 +98,18 @@ export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item 
     onPick(v, unitId);
     setQ('');
     setResults([]);
+    // Put the cursor on the qty of the line just added (last row of the nearest table).
+    setTimeout(() => {
+      const table = inputRef?.current?.closest('form, .erp-modal, .sale-grid, .erp-page')?.querySelector('table');
+      const rows = table?.querySelectorAll('tbody tr');
+      const qty = rows?.[rows.length - 1]?.querySelector('input[type=number]');
+      if (qty) { qty.focus(); qty.select(); }
+    }, 80);
   };
   return (
     <div style={{ position: 'relative' }}>
       <Search size={16} style={{ position: 'absolute', left: 12, top: 14, color: 'var(--text-muted)' }} />
-      <input autoFocus={autoFocus} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, paddingLeft: 36 }}
+      <input ref={inputRef} autoFocus={autoFocus} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, paddingLeft: 36 }}
         onKeyDown={e => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); pick(results[0]); } }} />
       {results.length > 0 && (
         <div style={{ position: 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, marginTop: 4, maxHeight: 320, overflowY: 'auto', boxShadow: '0 10px 30px rgba(0,0,0,0.12)' }}>

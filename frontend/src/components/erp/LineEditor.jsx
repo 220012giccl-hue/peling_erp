@@ -4,6 +4,7 @@ import React from 'react';
 import { Trash2 } from 'lucide-react';
 import { inputStyle } from '../ui';
 import { ItemPicker, unitsOf, money } from './common';
+import { tableKeyNav } from './keynav';
 
 export const newLine = (v, unitKey = 'isPurchaseDefault', unitId) => {
   const units = unitsOf(v);
@@ -12,13 +13,14 @@ export const newLine = (v, unitKey = 'isPurchaseDefault', unitId) => {
 };
 
 const LineEditor = ({ lines, onChange, showRate = true, showDiscount = false, showTax = false, unitKey = 'isPurchaseDefault' }) => {
+  const searchRef = React.useRef(null);
   const set = (i, k, v) => onChange(lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
   const total = lines.reduce((a, l) => a + Number(l.qty || 0) * Number(l.rate || 0) * (1 - Number(l.discountPercent || 0) / 100) * (1 + Number(l.taxPercent || 0) / 100), 0);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <ItemPicker onPick={(v, unitId) => onChange([...lines, newLine(v, unitKey, unitId)])} />
+      <ItemPicker onPick={(v, unitId) => onChange([...lines, newLine(v, unitKey, unitId)])} inputRef={searchRef} />
       {lines.length > 0 && (
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+        <table onKeyDown={e => tableKeyNav(e, { onLastRow: () => searchRef.current?.focus() })} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
           <thead><tr style={{ color: 'var(--text-muted)', textAlign: 'left', fontSize: 11 }}>
             <th>Item</th><th>Unit</th><th>Qty</th>{showRate && <th>Rate /unit</th>}{showDiscount && <th>Disc %</th>}{showTax && <th>Tax %</th>}{showRate && <th style={{ textAlign: 'right' }}>Amount</th>}<th />
           </tr></thead>

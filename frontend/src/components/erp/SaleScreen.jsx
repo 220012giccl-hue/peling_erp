@@ -7,6 +7,7 @@ import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Button, Field, Modal, Notice, inputStyle, card, errMsg, Badge } from '../ui';
 import { ItemPicker, unitsOf, money, qtyFmt, ApprovalPrompt, approvalKey, NeedWarehouse, useLoad } from './common';
+import { tableKeyNav } from './keynav';
 
 const SaleScreen = ({ saleType }) => {
   const { can, warehouseId } = useAuth();
@@ -27,6 +28,7 @@ const SaleScreen = ({ saleType }) => {
   const [heldOpen, setHeldOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const timer = useRef(null);
+  const searchRef = useRef(null);
   const session = useLoad(() => (retail ? erp.get('/selling/sessions/current').then(r => r.data) : Promise.resolve(null)));
   const held = useLoad(() => (retail && heldOpen ? erp.get('/selling/invoices/held').then(r => r.data) : Promise.resolve([])), [heldOpen]);
   const [sessionForm, setSessionForm] = useState(null);
@@ -141,12 +143,12 @@ const SaleScreen = ({ saleType }) => {
                   </div>
                 )}
               </div>
-              <ItemPicker onPick={addItem} autoFocus />
+              <ItemPicker onPick={addItem} autoFocus inputRef={searchRef} />
             </div>
           </div>
 
           <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+            <table onKeyDown={e => tableKeyNav(e, { onLastRow: () => searchRef.current?.focus() })} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ background: 'var(--bg-body)', color: 'var(--text-muted)', fontSize: 11, textAlign: 'left' }}>
                 <th style={{ padding: 10 }}>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>Disc %</th><th style={{ textAlign: 'right', padding: 10 }}>Amount</th><th />
               </tr></thead>
