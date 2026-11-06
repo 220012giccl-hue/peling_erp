@@ -121,7 +121,7 @@ const UserEditor = ({ userId, roles, warehouses, onClose, onChanged }) => {
       {tab === 'access' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           {!m.access && readOnly('You cannot change this user\'s access.')}
-          <Field label="Roles per warehouse">
+          <Field as="div" label="Roles per warehouse">
             <AssignmentsEditor value={assignments} onChange={setAssignments} roles={roles} warehouses={warehouses} disabled={!m.access} />
           </Field>
           <label style={{ display: 'flex', gap: 8, fontWeight: 700, fontSize: 14, color: 'var(--text-main)' }}>

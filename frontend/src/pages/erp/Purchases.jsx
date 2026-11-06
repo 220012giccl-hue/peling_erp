@@ -180,7 +180,7 @@ const Purchases = () => {
               <Field label="Supplier bill no."><input style={inputStyle} value={modal.supplierBillNo} onChange={e => setModal({ ...modal, supplierBillNo: e.target.value })} /></Field>
               <Field label="Tax % on bill"><input type="number" style={inputStyle} value={modal.taxPercent} onChange={e => setModal({ ...modal, taxPercent: e.target.value })} /></Field>
             </div>
-            <Field label="Goods receipts to bill">
+            <Field as="div" label="Goods receipts to bill">
               {(grns.data || []).filter(g => g.status === 'approved' && !g.billed && g.supplierId === modal.supplierId).map(g => (
                 <label key={g.id} style={{ display: 'flex', gap: 8, padding: 4, fontWeight: 600 }}>
                   <input type="checkbox" checked={modal.grnIds.includes(g.id)} onChange={e => setModal({ ...modal, grnIds: e.target.checked ? [...modal.grnIds, g.id] : modal.grnIds.filter(x => x !== g.id) })} />
@@ -231,7 +231,7 @@ const Purchases = () => {
               <Field label="From account"><select style={inputStyle} value={modal.cashAccountId} onChange={e => setModal({ ...modal, cashAccountId: e.target.value })}>
                 <option value="">Cash in hand</option>{(accounts.data || []).filter(a => a.warehouseId === warehouseId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
             </div>
-            <Field label="Against bills">
+            <Field as="div" label="Against bills">
               {(bills.data || []).filter(b => b.supplierId === modal.supplierId && b.status === 'posted' && Number(b.dueAmount) > 0).map(b => (
                 <div key={b.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: 4 }}>
                   <span style={{ width: 260 }}>{b.docNo} ({b.supplierBillNo}) due {money(b.dueAmount)}</span>

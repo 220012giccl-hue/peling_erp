@@ -72,7 +72,7 @@ export const Wholesale = () => {
       <Modal open={!!form} onClose={() => setForm(null)} title={form?.kind === 'quotes' ? 'New quotation' : 'New sale order'} width={980}>
         {form && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <Field label="Customer">
+            <Field as="div" label="Customer">
               {form.customer ? <div style={{ fontWeight: 700 }}>{form.customer.name} <Button variant="ghost" style={{ padding: '3px 8px' }} onClick={() => setForm({ ...form, customer: null })}>Change</Button></div>
                 : <>
                   <input style={inputStyle} placeholder="Search wholesale customer" value={form.q} onChange={e => { setForm({ ...form, q: e.target.value }); loadCustomers(e.target.value); }} />

@@ -110,7 +110,7 @@ const UserManager = () => {
               <input type="password" autoComplete="new-password" style={inputStyle} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
             </Field>
           </div>
-          <Field label="Roles and warehouses">
+          <Field as="div" label="Roles and warehouses">
             <AssignmentsEditor value={form.assignments} onChange={assignments => setForm({ ...form, assignments })} roles={roles} warehouses={warehouses} />
           </Field>
           {access.canSeeAll && (

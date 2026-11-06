@@ -44,12 +44,12 @@ export const Button = ({ variant = 'primary', children, style, ...rest }) => {
   );
 };
 
-export const Field = ({ label, hint, children }) => (
-  <label style={{ display: 'block' }}>
+export const Field = ({ label, hint, children, as: Tag = 'label' }) => (
+  <Tag style={{ display: 'block' }}>
     <span style={{ display: 'block', fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', marginBottom: 6, textTransform: 'uppercase' }}>{label}</span>
     {children}
     {hint && <span style={{ display: 'block', fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>{hint}</span>}
-  </label>
+  </Tag>
 );
 
 export const Badge = ({ color = '#475569', bg = '#f1f5f9', children }) => (
