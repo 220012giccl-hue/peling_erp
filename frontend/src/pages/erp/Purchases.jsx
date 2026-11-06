@@ -1,6 +1,7 @@
 // Purchases: suppliers, purchase orders, goods receipt (GRN), bills, returns, payments.
 import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
+import { ExcelButtons } from '../../components/erp/xlsx';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg } from '../../components/ui';
@@ -42,6 +43,9 @@ const Purchases = () => {
   return (
     <Page title="Purchases" subtitle="Order from suppliers, receive goods, enter bills and pay. Freight goes to expenses, not item cost."
       actions={<NeedWarehouse>
+        {tab === 'suppliers' && can('supplier.manage') && <ExcelButtons name="suppliers" headers={['name', 'contactPerson', 'phone', 'email', 'city', 'address', 'taxNo', 'paymentTermsDays', 'openingBalance']}
+          example={['Pak PVC Industries', 'Mr. Aslam', '042-35111222', '', 'Lahore', '', '', 30, 0]}
+          rows={suppliers.data} importUrl="/parties/suppliers/import" onDone={(r) => { setMsg({ type: r.errors.length ? 'warn' : 'success', text: `Imported: ${r.created} new, ${r.updated} updated. ${r.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}` }); suppliers.reload(); }} />}
         {tab === 'suppliers' && can('supplier.manage') && <Button onClick={() => setModal({ kind: 'supplier', name: '', phone: '', city: '', paymentTermsDays: 0, openingBalance: '' })}><Plus size={15} /> Supplier</Button>}
         {tab === 'orders' && can('po.create') && <Button onClick={() => setModal({ kind: 'po', supplierId: '', deliveryWarehouseId: warehouseId, lines: [], notes: '' })}><Plus size={15} /> Purchase order</Button>}
         {tab === 'bills' && can('pbill.create') && <Button onClick={() => setModal({ kind: 'directBill', supplierId: '', supplierBillNo: '', lines: [], freightAmount: '' })}><Plus size={15} /> Direct purchase</Button>}

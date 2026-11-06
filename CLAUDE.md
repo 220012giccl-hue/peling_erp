@@ -52,6 +52,7 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - Sale returns never change `invoices.grandTotal`; use `returnedAmount/refundedAmount/returnedCost`. Reports show sales net of returns (`grandTotal - returnedAmount`).
 - Any new document table: `docNo` from `sequenceService`, `warehouseId`, list filtered by `scopeWhere(req)`.
 - Add a jest test for every new money/stock rule.
+- Bulk import: `POST /api/catalog/products/import` (create or update by item code; stock only for new sizes), `POST /api/parties/{customers|suppliers}/import` (match by name). UI buttons via `components/erp/xlsx.jsx`.
 
 ## Still open
 - UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.

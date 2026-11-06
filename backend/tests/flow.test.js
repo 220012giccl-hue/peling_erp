@@ -267,3 +267,34 @@ test('stock equals the sum of movements everywhere; owner sees all warehouses', 
     expect(Array.isArray(r.body)).toBe(true);
   }
 });
+
+test('bulk import: customers (create + update) and items re-import updates prices without doubling stock', async () => {
+  let r = await api().post('/api/parties/customers/import').set(as('owner', ids.lhr)).send({ rows: [
+    { name: 'Bulk Traders', phone: '0300-1', city: 'Lahore', customerType: 'wholesale', creditLimit: 50000, creditDays: 15, openingBalance: 1200 },
+    { name: 'Walkabout', phone: '0300-2', customerType: 'retail' },
+    { name: '', phone: 'x' },
+  ] });
+  expect(r.status).toBe(200);
+  expect([r.body.created, r.body.updated, r.body.errors.length]).toEqual([2, 0, 1]);
+  r = await api().post('/api/parties/customers/import').set(as('owner', ids.lhr)).send({ rows: [{ name: 'bulk traders', city: 'Karachi', creditLimit: 80000 }] });
+  expect([r.body.created, r.body.updated]).toEqual([0, 1]);
+  const custs = await api().get('/api/parties/customers?search=Bulk').set(as('owner', ids.lhr));
+  expect(custs.body[0].city).toBe('Karachi');
+  expect(Number(custs.body[0].creditLimit)).toBe(80000);
+  expect(custs.body[0].balance).toBe(1200);
+
+  const before = await stockOf(ids.lhr, ids.variant);
+  r = await api().post('/api/catalog/products/import').set(as('owner', ids.lhr)).send({ rows: [
+    { itemName: 'PVC Wall Panel - Walnut', itemType: 'paneling', category: 'PVC Wall Panels', length: 10, lengthUnit: 'ft', width: 8, widthUnit: 'in', packUnit: 'box', pcsPerPack: 10, retailPiece: 999, wholesalePack: 9100, minStock: 15, openingStock: { FLW1: 500 } },
+    { itemName: 'PVC Wall Panel - Walnut', itemType: 'paneling', category: 'PVC Wall Panels', length: 8, lengthUnit: 'ft', width: 8, widthUnit: 'in', packUnit: 'box', pcsPerPack: 12, retailPiece: 800, wholesalePack: 7000, openingStock: { FLW1: 24 } },
+  ] });
+  expect(r.status).toBe(200);
+  expect([r.body.created, r.body.updated, r.body.errors.length]).toEqual([0, 1, 0]);
+  expect(await stockOf(ids.lhr, ids.variant)).toBe(before); // existing size: stock untouched
+  const price = await api().get(`/api/catalog/variants/${ids.variant}/price?unitId=${ids.pcs}&priceType=retail`).set(as('owner', ids.lhr));
+  expect(price.body.price).toBe(999);
+  const items = await api().get('/api/catalog/products?search=Walnut').set(as('owner', ids.lhr));
+  const newSize = items.body[0].Variants.find(v => v.sizeLabel === '8 ft × 8 in');
+  expect(newSize).toBeTruthy();
+  expect(await stockOf(ids.lhr, newSize.id)).toBe(24);
+});

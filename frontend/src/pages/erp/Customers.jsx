@@ -1,6 +1,7 @@
 // Customers (retail + wholesale) with credit limit, statement, receipts and ageing.
 import React, { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Plus, Upload, Download } from 'lucide-react';
+import { ExcelButtons } from '../../components/erp/xlsx';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg } from '../../components/ui';
@@ -35,6 +36,9 @@ const Customers = () => {
   return (
     <Page title="Customers & receipts" subtitle="Balances come from the ledger. A receipt counts as revenue when it is posted."
       actions={<>
+        {can('customer.manage') && <ExcelButtons name="customers" headers={['name', 'shopName', 'phone', 'email', 'city', 'area', 'address', 'customerType', 'taxNo', 'creditLimit', 'creditDays', 'openingBalance']}
+          example={['Ali Traders', 'Ali Traders Lahore', '0300-4111111', '', 'Lahore', 'Ichra', '', 'wholesale', '', 200000, 30, 0]}
+          rows={list.data} importUrl="/parties/customers/import" onDone={(r) => { setMsg({ type: r.errors.length ? 'warn' : 'success', text: `Imported: ${r.created} new, ${r.updated} updated. ${r.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}` }); list.reload(); }} />}
         {can('customer.manage') && <Button onClick={() => setForm({ ...EMPTY })}><Plus size={15} /> Customer</Button>}
         {can('receipt.create') && <NeedWarehouse><Button variant="theme" onClick={() => setReceipt({ customerId: '', amount: '', method: 'cash', reference: '' })}>Receive payment</Button></NeedWarehouse>}
       </>}>

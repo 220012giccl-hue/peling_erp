@@ -101,11 +101,13 @@ async function resolveRefs(data, transaction) {
 
 const PRODUCT_FIELDS = ['name', 'itemType', 'categoryId', 'brandId', 'material', 'designName', 'colour', 'finish', 'taxRateId', 'description', 'imageUrl', 'isActive'];
 
+const productCode = (nameOrCode) => String(nameOrCode).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+
 async function createProduct(data, userId, transaction) {
   if (!data.name) throw fail('Item name is required');
   if (!Array.isArray(data.variants) || !data.variants.length) throw fail('Add at least one size');
   const baseUnit = await resolveRefs(data, transaction);
-  const code = (data.code || data.name).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+  const code = productCode(data.code || data.name);
   if (await Product.findOne({ where: { [Op.or]: [{ code }, { sku: code }] }, transaction })) throw fail(`Item code ${code} already exists`);
   const fields = Object.fromEntries(PRODUCT_FIELDS.filter(f => data[f] !== undefined).map(f => [f, data[f] === '' ? null : data[f]]));
   const product = await Product.create({ ...fields, code, sku: code, baseUnitId: baseUnit.id, isSample: !!data.isSample, price: 0 }, { transaction });
@@ -145,4 +147,4 @@ async function postOpeningStock(warehouseId, lines, userId, transaction) {
   return adj;
 }
 
-module.exports = { createProduct, updateProduct, setPrice, setPrices, postOpeningStock, unitByCode, sizeLabel };
+module.exports = { createProduct, updateProduct, setPrice, setPrices, postOpeningStock, unitByCode, sizeLabel, productCode };

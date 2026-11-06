@@ -9,6 +9,7 @@ const permit = require('../middleware/permit');
 const ledgerService = require('../services/ledgerService');
 const auditService = require('../services/auditService');
 const { handle, tx, fail, writeWarehouse, scopeWhere } = require('../utils/http');
+const { sequelize } = require('../models');
 const { toP, fromP } = require('../utils/money');
 const router = express.Router();
 
@@ -120,6 +121,60 @@ router.put('/suppliers/:id', permit('supplier.manage'), handle(async (req) => {
   if (!s) throw fail('Supplier not found', 404);
   return s.update(pick(req.body, SUPPLIER_FIELDS));
 }));
+
+// ---------------- bulk import (Excel rows from the browser) ----------------
+// Matches existing parties by name (case-insensitive) and updates them; new ones are created.
+// Opening balance is applied only when a party is created (in the selected warehouse).
+async function importParties(req, kind) {
+  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
+  if (!rows.length) throw fail('No rows to import');
+  if (rows.length > 5000) throw fail('Import at most 5000 rows at a time');
+  const isCust = kind === 'customer';
+  const Model = isCust ? Customer : Supplier;
+  const FIELDS = isCust ? CUSTOMER_FIELDS : SUPPLIER_FIELDS;
+  const canCredit = req.user.isOwner || req.rights.permissions.has('customer.creditLimit.edit');
+  const result = { created: 0, updated: 0, errors: [] };
+  for (const [i, r] of rows.entries()) {
+    const rowNo = i + 2;
+    const name = String(r.name || '').trim();
+    if (!name) { result.errors.push({ row: rowNo, message: 'Name is missing' }); continue; }
+    try {
+      await tx(async (t) => {
+        const data = pick(r, FIELDS);
+        data.name = name;
+        if (isCust) {
+          if (data.customerType && !['retail', 'wholesale'].includes(data.customerType)) throw fail('customerType must be retail or wholesale');
+          if (data.customerType && !data.priceType) data.priceType = data.customerType;
+          if (canCredit) {
+            if (r.creditLimit !== undefined && r.creditLimit !== '') data.creditLimit = Number(r.creditLimit);
+            if (r.creditDays !== undefined && r.creditDays !== '') data.creditDays = Number(r.creditDays);
+          }
+        } else if (r.paymentTermsDays !== undefined && r.paymentTermsDays !== '') data.paymentTermsDays = Number(r.paymentTermsDays);
+        const existing = await Model.findOne({ where: sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), name.toLowerCase()), transaction: t });
+        if (existing) {
+          await existing.update(data, { transaction: t });
+          result.updated += 1;
+          return;
+        }
+        const opening = Number(r.openingBalance || 0);
+        const row = await Model.create({ ...data, code: await nextCode(Model, isCust ? 'C' : 'S'), openingBalance: opening }, { transaction: t });
+        if (opening) {
+          const warehouseId = writeWarehouse(req);
+          await ledgerService.post({ partyType: kind, partyId: row.id, warehouseId, docType: 'opening', docId: row.id, docNo: row.code,
+            debit: isCust ? (opening > 0 ? opening : 0) : (opening < 0 ? -opening : 0),
+            credit: isCust ? (opening < 0 ? -opening : 0) : (opening > 0 ? opening : 0), narration: 'Opening balance (import)' }, t);
+        }
+        result.created += 1;
+      });
+    } catch (err) {
+      result.errors.push({ row: rowNo, name, message: err.message });
+    }
+  }
+  await auditService.log(req, { module: isCust ? 'customers' : 'suppliers', action: 'IMPORT', newValue: { created: result.created, updated: result.updated, errors: result.errors.length } });
+  return result;
+}
+router.post('/customers/import', permit('customer.manage'), handle((req) => importParties(req, 'customer')));
+router.post('/suppliers/import', permit('supplier.manage'), handle((req) => importParties(req, 'supplier')));
 
 // ---------------- ledger / statement ----------------
 router.get('/:type(customers|suppliers)/:id/ledger', permit.any(['customer.view', 'supplier.view', 'report.party']), handle(async (req) => {

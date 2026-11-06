@@ -254,3 +254,14 @@ confirmed sale order, rent/electricity expenses, a damage adjustment, a day clos
 waiting in Approvals** (log in as the LHR head to approve it).
 
 Change these passwords before real use: Users → user → "Login & password".
+
+## Bulk import / export (Excel)
+
+| Screen | Buttons | Notes |
+|---|---|---|
+| Items | Template · Import Excel · Export | One row per size. `stock_<WAREHOUSE CODE>` columns = opening stock in pieces. Re-importing an existing item **updates prices, min stock and adds new sizes**; stock of existing sizes is never changed by import (use a stock adjustment). |
+| Customers | Template · Import Excel · Export | Matched by name; existing customers are updated, new ones created. Opening balance only on create. |
+| Purchases → Suppliers | Template · Import Excel · Export | Same rules as customers. |
+| Reports | Excel | Every report exports the table shown. |
+
+Import never deletes anything. Errors are listed per row; fix the rows and import the file again.

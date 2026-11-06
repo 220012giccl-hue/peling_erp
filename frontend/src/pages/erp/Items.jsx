@@ -98,6 +98,27 @@ const Items = () => {
     XLSX.writeFile(wb, 'items-import-template.xlsx');
   };
 
+  // Export every size with prices and stock per warehouse, in the same layout as the import template.
+  const exportItems = () => {
+    const codes = (access.warehouses || []).map(w => w.code);
+    const byId = Object.fromEntries((access.warehouses || []).map(w => [w.id, w.code]));
+    const out = (items.data || []).flatMap(p => p.Variants.map(v => {
+      const pack = unitsOf(v).filter(u => !u.isBase).sort((a, b) => b.factor - a.factor)[0];
+      const stock = Object.fromEntries(codes.map(c => [`stock_${c}`, 0]));
+      (v.Stocks || []).forEach(s => { if (byId[s.warehouseId]) stock[`stock_${byId[s.warehouseId]}`] = Number(s.qty); });
+      return {
+        itemName: p.name, itemType: p.itemType, category: p.Category?.name || '', design: p.designName || '', colour: p.colour || '',
+        length: v.lengthValue ?? '', lengthUnit: v.lengthUnit || '', width: v.widthValue ?? '', widthUnit: v.widthUnit || '', thicknessMm: v.thicknessMm ?? '',
+        sku: v.sku, barcode: v.barcode || '', packUnit: pack?.code || '', pcsPerPack: pack?.factor || 1,
+        retailPiece: priceOf(v, 'pcs', 'retail'), retailPack: pack ? priceOf(v, pack.code, 'retail') : '', wholesalePack: pack ? priceOf(v, pack.code, 'wholesale') : '',
+        wholesalePiece: priceOf(v, 'pcs', 'wholesale'), purchasePrice: v.Stocks?.[0]?.avgCost ?? '', minStock: Number(v.minStock) || 0, ...stock,
+      };
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(out), 'Items');
+    XLSX.writeFile(wb, `items-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  };
+
   const importFile = async (file) => {
     setImportResult(null);
     const wb = XLSX.read(await file.arrayBuffer());
@@ -129,6 +150,7 @@ const Items = () => {
   return (
     <Page title="Items" subtitle="PVC paneling and hardware. Each size has its own stock and price; a box holds a fixed number of pieces."
       actions={<>
+        {can('product.export') && <Button variant="ghost" onClick={exportItems}><Download size={15} /> Export</Button>}
         {can('product.import') && <Button variant="ghost" onClick={downloadTemplate}><Download size={15} /> Template</Button>}
         {can('product.import') && (
           <label style={{ cursor: 'pointer' }}>
@@ -140,7 +162,7 @@ const Items = () => {
       </>}>
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'items', label: 'Items & prices' }, { key: 'diffs', label: 'Branch price differences', show: can('price.view') }]} />
       {importResult && <div style={{ marginBottom: 14 }}><Notice type={importResult.errors.length ? 'warn' : 'success'}>
-        Imported {importResult.created} item(s). {importResult.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}</Notice></div>}
+        Imported {importResult.created} new item(s), {importResult.updated || 0} updated. {(importResult.notes || []).join(' · ')} {importResult.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}</Notice></div>}
       {error && !form && <div style={{ marginBottom: 14 }}><Notice type="error">{error}</Notice></div>}
 
       {tab === 'items' && (

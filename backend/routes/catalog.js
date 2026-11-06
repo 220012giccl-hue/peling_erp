@@ -204,12 +204,14 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
       groups.get(key).push({ ...r, _row: i + 2 });
     }
   });
-  if (errors.length) return { created: 0, errors };
+  if (errors.length) return { created: 0, updated: 0, errors };
 
   const warehouses = await Warehouse.findAll();
   const byCode = Object.fromEntries(warehouses.map(w => [w.code.toUpperCase(), w]));
   const categories = await Category.findAll();
   let created = 0;
+  let updated = 0;
+  const notes = [];
 
   for (const [, group] of groups) {
     const first = group[0];
@@ -237,14 +239,33 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
             _opening: r.openingStock || {}, _cost: Number(r.purchasePrice || 0), // purchase price per piece
           };
         });
-        const product = await catalogService.createProduct({
-          name: String(first.itemName).trim(), itemType: first.itemType || 'paneling', categoryId: category?.id,
-          designName: first.design, colour: first.colour, variants,
-        }, req.user.id, t);
-        const saved = await ProductVariant.findAll({ where: { productId: product.id }, order: [['createdAt', 'ASC']], transaction: t });
-        // Opening stock per warehouse code
+        // Existing item (same name/code): update prices, min stock and sizes; opening stock only for NEW sizes.
+        const existing = await Product.findOne({ where: { code: catalogService.productCode(String(first.itemName).trim()) }, include: [{ model: ProductVariant, as: 'Variants' }], transaction: t });
+        const isNewSize = variants.map(() => true);
+        let product;
+        if (existing) {
+          variants.forEach((v, i) => {
+            const label = catalogService.sizeLabel(v);
+            const match = existing.Variants.find(x => x.sizeLabel === label || (v.sku && x.sku === v.sku));
+            if (match) { v.id = match.id; isNewSize[i] = false; }
+          });
+          product = await catalogService.updateProduct(existing.id, {
+            itemType: first.itemType || existing.itemType, categoryId: category?.id || existing.categoryId, designName: first.design || existing.designName, colour: first.colour || existing.colour, variants,
+          }, req.user.id, t);
+          const skipped = variants.filter((v, i) => !isNewSize[i] && Object.values(v._opening).some(n => Number(n) > 0)).length;
+          if (skipped) notes.push(`${first.itemName}: opening stock ignored for ${skipped} existing size(s) — use a stock adjustment to change stock`);
+        } else {
+          product = await catalogService.createProduct({
+            name: String(first.itemName).trim(), itemType: first.itemType || 'paneling', categoryId: category?.id,
+            designName: first.design, colour: first.colour, variants,
+          }, req.user.id, t);
+        }
+        const all = await ProductVariant.findAll({ where: { productId: product.id }, transaction: t });
+        const saved = variants.map(v => all.find(x => (v.id && x.id === v.id) || x.sizeLabel === catalogService.sizeLabel(v)));
+        // Opening stock per warehouse code (new sizes only)
         const perWh = {};
         variants.forEach((v, i) => {
+          if (!isNewSize[i] || !saved[i]) return;
           for (const [code, pcs] of Object.entries(v._opening)) {
             const w = byCode[String(code).toUpperCase()];
             if (!w) throw fail(`Row ${group[i]._row}: unknown warehouse code ${code}`);
@@ -252,13 +273,13 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
           }
         });
         for (const [wid, lines] of Object.entries(perWh)) await catalogService.postOpeningStock(wid, lines, req.user.id, t);
+        if (existing) updated += 1; else created += 1;
       });
-      created += 1;
     } catch (err) {
       errors.push({ row: first._row, item: first.itemName, message: err.message });
     }
   }
-  return { created, errors };
+  return { created, updated, notes, errors };
 }));
 
 module.exports = router;
