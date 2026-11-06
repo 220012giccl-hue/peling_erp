@@ -16,6 +16,8 @@ const SaleScreen = ({ saleType }) => {
   const [customer, setCustomer] = useState(null);
   const [customerQuery, setCustomerQuery] = useState('');
   const [customers, setCustomers] = useState([]);
+  const [custHi, setCustHi] = useState(0);
+  useEffect(() => { setCustHi(0); }, [customers]);
   const [lines, setLines] = useState([]);
   const [preview, setPreview] = useState(null);
   const [payments, setPayments] = useState({ cash: '', card: '', bank: '' });
@@ -135,10 +137,17 @@ const SaleScreen = ({ saleType }) => {
                       <Button variant="ghost" style={{ padding: '4px 10px' }} onClick={() => setCustomer(null)}>Change</Button>
                     </div>
                   : <input placeholder={retail ? 'Walk-in customer (or search a registered customer)' : 'Search wholesale customer (required)'} style={inputStyle}
-                      value={customerQuery} onChange={e => setCustomerQuery(e.target.value)} />}
+                      value={customerQuery} onChange={e => setCustomerQuery(e.target.value)}
+                      onKeyDown={e => {
+                        if (!customers.length) return;
+                        if (e.key === 'ArrowDown') { e.preventDefault(); setCustHi(h => Math.min(h + 1, customers.length - 1)); }
+                        else if (e.key === 'ArrowUp') { e.preventDefault(); setCustHi(h => Math.max(h - 1, 0)); }
+                        else if (e.key === 'Enter') { e.preventDefault(); const c = customers[custHi]; if (c) { setCustomer(c); setCustomerQuery(''); setCustomers([]); } }
+                        else if (e.key === 'Escape') { setCustomers([]); }
+                      }} />}
                 {!customer && customers.length > 0 && (
                   <div style={{ position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 10, maxHeight: 240, overflowY: 'auto' }}>
-                    {customers.map(c => <button key={c.id} onClick={() => { setCustomer(c); setCustomerQuery(''); setCustomers([]); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: 10, border: 'none', borderBottom: '1px solid var(--border-main)', background: 'transparent', cursor: 'pointer' }}>
+                    {customers.map((c, i) => <button key={c.id} tabIndex={-1} onMouseEnter={() => setCustHi(i)} onMouseDown={e => e.preventDefault()} onClick={() => { setCustomer(c); setCustomerQuery(''); setCustomers([]); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: 10, border: 'none', borderBottom: '1px solid var(--border-main)', background: i === custHi ? 'var(--theme-100)' : 'transparent', cursor: 'pointer', color: 'var(--text-main)' }}>
                       <b>{c.name}</b> · {c.phone} · {c.customerType} · balance {money(c.balance)}</button>)}
                   </div>
                 )}

@@ -78,7 +78,11 @@ export const NeedWarehouse = ({ children }) => {
 export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item / size...', autoFocus, inputRef }) => {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
+  const [hi, setHi] = useState(0);
   const timer = useRef(null);
+  const listRef = useRef(null);
+  useEffect(() => { setHi(0); }, [results]);
+  useEffect(() => { listRef.current?.children[hi]?.scrollIntoView({ block: 'nearest' }); }, [hi]);
   useEffect(() => {
     clearTimeout(timer.current);
     if (!q.trim()) { setResults([]); return; }
@@ -110,13 +114,19 @@ export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item 
     <div style={{ position: 'relative' }}>
       <Search size={16} style={{ position: 'absolute', left: 12, top: 14, color: 'var(--text-muted)' }} />
       <input ref={inputRef} autoFocus={autoFocus} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, paddingLeft: 36 }}
-        onKeyDown={e => { if (e.key === 'Enter' && results[0]) { e.preventDefault(); pick(results[0]); } }} />
+        onKeyDown={e => {
+          if (!results.length) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setHi(h => Math.min(h + 1, results.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setHi(h => Math.max(h - 1, 0)); }
+          else if (e.key === 'Enter') { e.preventDefault(); pick(results[hi] || results[0]); }
+          else if (e.key === 'Escape') { setResults([]); }
+        }} />
       {results.length > 0 && (
-        <div style={{ position: 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, marginTop: 4, maxHeight: 320, overflowY: 'auto', boxShadow: '0 10px 30px rgba(0,0,0,0.12)' }}>
-          {results.map(v => {
+        <div ref={listRef} style={{ position: 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, marginTop: 4, maxHeight: 320, overflowY: 'auto', boxShadow: '0 10px 30px rgba(0,0,0,0.12)' }}>
+          {results.map((v, i) => {
             const stock = v.Stocks?.[0] ? Number(v.Stocks[0].qty) : 0;
             return (
-              <button key={v.id} type="button" onClick={() => pick(v)} style={{ display: 'flex', justifyContent: 'space-between', width: '100%', padding: '10px 14px', border: 'none', borderBottom: '1px solid var(--border-main)', background: 'transparent', cursor: 'pointer', textAlign: 'left' }}>
+              <button key={v.id} type="button" tabIndex={-1} onMouseEnter={() => setHi(i)} onMouseDown={e => e.preventDefault()} onClick={() => pick(v)} style={{ display: 'flex', justifyContent: 'space-between', width: '100%', padding: '10px 14px', border: 'none', borderBottom: '1px solid var(--border-main)', background: i === hi ? 'var(--theme-100)' : 'transparent', outline: i === hi ? '2px solid var(--theme-primary)' : 'none', outlineOffset: -2, cursor: 'pointer', textAlign: 'left' }}>
                 <span><b style={{ color: 'var(--text-main)' }}>{v.Product?.name}</b> <span style={{ color: 'var(--text-muted)' }}>· {v.sizeLabel} · {v.sku}</span></span>
                 <span style={{ fontSize: 12, fontWeight: 800, color: stock > 0 ? '#15803d' : '#b91c1c' }}>{qtyFmt(stock)} pcs</span>
               </button>
