@@ -36,6 +36,14 @@ const AuditLog = sequelize.define('AuditLog', {
     type: DataTypes.STRING,
     allowNull: true,
   },
+  warehouseId: {
+    type: DataTypes.UUID,
+    allowNull: true,
+  },
+  recordType: {
+    type: DataTypes.STRING(40),
+    allowNull: true,
+  },
 }, {
   tableName: 'audit_logs',
   freezeTableName: true,

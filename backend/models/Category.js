@@ -19,6 +19,10 @@ const Category = sequelize.define('Category', {
   description: {
     type: DataTypes.STRING,
   },
+  parentId: { type: DataTypes.UUID, allowNull: true },
+  itemType: { type: DataTypes.ENUM('paneling', 'hardware', 'service'), allowNull: true },
+  sortOrder: { type: DataTypes.INTEGER, defaultValue: 0 },
+  isActive: { type: DataTypes.BOOLEAN, defaultValue: true },
 }, {
   tableName: 'categories',
   freezeTableName: true,

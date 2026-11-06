@@ -29,6 +29,15 @@ const Expense = sequelize.define('Expense', {
   userId: {
     type: DataTypes.UUID,
   },
+  docNo: { type: DataTypes.STRING(30), allowNull: true },
+  warehouseId: { type: DataTypes.UUID, allowNull: true },
+  categoryId: { type: DataTypes.UUID, allowNull: true },
+  cashAccountId: { type: DataTypes.UUID, allowNull: true },
+  taxAmount: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  supplierId: { type: DataTypes.UUID, allowNull: true },
+  goodsReceiptId: { type: DataTypes.UUID, allowNull: true },
+  approvedBy: { type: DataTypes.UUID, allowNull: true },
+  approvedAt: { type: DataTypes.DATE, allowNull: true },
 }, {
   tableName: 'expenses',
   freezeTableName: true,

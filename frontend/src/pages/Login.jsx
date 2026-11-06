@@ -19,13 +19,16 @@ const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
-  const [companyName, setCompanyName] = useState('GlobalAI ERP');
+  const [companyName, setCompanyName] = useState('Paneling ERP');
   const [showForgotPass, setShowForgotPass] = useState(false);
 
   React.useEffect(() => {
+    // A stale token from an old session must not be sent from the login page.
+    localStorage.removeItem('token');
+    localStorage.removeItem('user');
     import('../api').then(module => {
-      module.settingsAPI.get().then(res => {
-        if (res.data?.companyName) setCompanyName(res.data.companyName);
+      module.erp.get('/business/public').then(res => {
+        if (res.data?.name) setCompanyName(res.data.name);
       }).catch(() => {});
     });
   }, []);
@@ -36,10 +39,14 @@ const Login = () => {
     setLoading(true);
     try {
       const data = await login(email, password);
+      if (data.user?.mustChangePassword) {
+        navigate('/change-password', { replace: true });
+        return;
+      }
       const role = data.user?.role || 'cashier';
       navigate(getDefaultRoute(role), { replace: true });
     } catch (e) {
-      setError(e.response?.data?.message || 'Invalid email or password.');
+      setError(e.response?.data?.message || 'Invalid login or password.');
     } finally {
       setLoading(false);
     }
@@ -126,10 +133,10 @@ const Login = () => {
 
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
             <div>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Email Address</label>
+              <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Email, Phone or Username</label>
               <div style={{ position: 'relative' }}>
                 <Mail size={17} style={{ position: 'absolute', left: 16, top: 16, color: 'var(--text-muted)' }} />
-                <input type="email" placeholder="your@email.com" required
+                <input type="text" placeholder="email, phone or username" required autoComplete="username"
                   style={{ width: '100%', padding: '14px 14px 14px 46px', borderRadius: 14, border: '1.5px solid var(--border-main)', outline: 'none', fontFamily: "'Outfit', sans-serif", fontSize: 15, fontWeight: 600, color: 'var(--text-main)', background: 'var(--bg-surface)', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
                   onFocus={e => e.target.style.borderColor = 'var(--theme-primary)'}
                   onBlur={e => e.target.style.borderColor = '#e2e8f0'}

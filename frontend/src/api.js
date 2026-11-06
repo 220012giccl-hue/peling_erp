@@ -25,9 +25,15 @@ API.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
 
+    config.headers = config.headers || {};
     if (token) {
-      config.headers = config.headers || {};
       config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    // Selected warehouse ('all' for owner/admin overview)
+    const warehouse = localStorage.getItem('erp_warehouse');
+    if (warehouse && !config.headers['X-Warehouse-Id']) {
+      config.headers['X-Warehouse-Id'] = warehouse;
     }
 
     return config;
@@ -57,11 +63,19 @@ API.interceptors.response.use(
       data: error?.response?.data,
     });
 
+    if (status === 403 && error?.response?.data?.code === 'MUST_CHANGE_PASSWORD') {
+      if (window.location.pathname !== '/change-password') window.location.href = '/change-password';
+    }
+
     if (status === 401) {
-      if (!url.includes('/auth/login')) {
+      const hadToken = !!error?.config?.headers?.Authorization;
+      const onLogin = window.location.pathname === '/login';
+      // Only a logged-in session that was ended sends the user back to login. A 401 on the
+      // login page itself (or on a request that carried no token) must never reload the page.
+      if (hadToken && !onLogin && !url.includes('/auth/login') && !url.includes('/auth/change-password')) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
-
+        localStorage.removeItem('erp_warehouse');
         window.location.href = '/login';
       }
     }
@@ -75,46 +89,35 @@ API.interceptors.response.use(
 // ======================================================
 
 export const authAPI = {
-  login: async (data) => {
-    try {
-      return await API.post('/auth/login', data);
-    } catch (error) {
-      throw error;
-    }
-  },
+  login: (data) => API.post('/auth/login', data),
+  getMe: () => API.get('/auth/me'),
+  getPermissions: (warehouse) => API.get('/auth/me/permissions', { params: warehouse ? { warehouse } : {} }),
+  changePassword: (data) => API.post('/auth/change-password', data),
+  logout: () => API.post('/auth/logout').catch(() => null),
+};
 
-  register: async (data) => {
-    try {
-      return await API.post('/auth/register', data);
-    } catch (error) {
-      console.error('Register Error:', error);
-      throw error;
-    }
-  },
+// ======================================================
+// WAREHOUSES / ROLES API
+// ======================================================
 
-  getMe: async () => {
-    try {
-      return await API.get('/auth/me');
-    } catch (error) {
-      console.error('Get Me Error:', error);
-      throw error;
-    }
-  },
+export const warehousesAPI = {
+  getAll: (params) => API.get('/warehouses', { params }),
+  get: (id) => API.get(`/warehouses/${id}`),
+  create: (data) => API.post('/warehouses', data),
+  update: (id, data) => API.put(`/warehouses/${id}`, data),
+  setStatus: (id, isActive) => API.put(`/warehouses/${id}/status`, { isActive }),
+  updateSequence: (id, docType, data) => API.put(`/warehouses/${id}/sequences/${docType}`, data),
+};
 
-  logout: async () => {
-    try {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-
-      return {
-        data: {
-          message: 'Logged out successfully',
-        },
-      };
-    } catch (error) {
-      throw error;
-    }
-  },
+export const rolesAPI = {
+  catalog: () => API.get('/roles/catalog'),
+  getAll: () => API.get('/roles'),
+  get: (id) => API.get(`/roles/${id}`),
+  create: (data) => API.post('/roles', data),
+  clone: (id, data) => API.post(`/roles/${id}/clone`, data),
+  update: (id, data) => API.put(`/roles/${id}`, data),
+  setPermissions: (id, permissions) => API.put(`/roles/${id}/permissions`, { permissions }),
+  setLimits: (id, limits) => API.put(`/roles/${id}/limits`, { limits }),
 };
 
 // ======================================================
@@ -321,25 +324,21 @@ export const employeeAPI = {
 // ======================================================
 
 export const usersAPI = {
-  getAll: () =>
-    API.get('/users'),
-
-  create: (data) =>
-    API.post('/users', data),
-
-  updateRole: (id, role) =>
-    API.put(
-      `/users/${id}/role`,
-      {
-        role,
-      }
-    ),
-
-  delete: (id) =>
-    API.delete(`/users/${id}`),
-
-  toggleActive: (id) =>
-    API.put(`/users/${id}/toggle-active`),
+  getAll: (params) => API.get('/users', { params }),
+  get: (id) => API.get(`/users/${id}`),
+  create: (data) => API.post('/users', data),
+  updateProfile: (id, data) => API.put(`/users/${id}`, data),
+  updateCredentials: (id, data) => API.put(`/users/${id}/credentials`, data),
+  resetPassword: (id, password) => API.post(`/users/${id}/reset-password`, password ? { password } : {}),
+  unlock: (id) => API.post(`/users/${id}/unlock`),
+  setStatus: (id, isActive) => API.put(`/users/${id}/status`, { isActive }),
+  getSessions: (id) => API.get(`/users/${id}/sessions`),
+  revokeSessions: (id) => API.delete(`/users/${id}/sessions`),
+  setWarehouseRoles: (id, data) => API.put(`/users/${id}/warehouse-roles`, data),
+  addOverride: (id, data) => API.post(`/users/${id}/overrides`, data),
+  removeOverride: (id, overrideId) => API.delete(`/users/${id}/overrides/${overrideId}`),
+  getEffective: (id, warehouse) => API.get(`/users/${id}/effective`, { params: { warehouse } }),
+  getHistory: (id) => API.get(`/users/${id}/history`),
 };
 
 // ======================================================
@@ -1019,3 +1018,13 @@ export const returnAPI = {
 };
 
 export default API;
+// ======================================================
+// MULTI-WAREHOUSE ERP API (catalog, stock, purchase, selling, transfers, gate pass, cash, reports)
+// ======================================================
+
+export const erp = {
+  get: (url, params) => API.get(url, { params }),
+  post: (url, data) => API.post(url, data),
+  put: (url, data) => API.put(url, data),
+  del: (url) => API.delete(url),
+};

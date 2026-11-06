@@ -32,7 +32,7 @@ function init(server) {
       }
       
       const cleanToken = token.startsWith('Bearer ') ? token.slice(7) : token;
-      jwt.verify(cleanToken, process.env.JWT_SECRET || 'your_secret_key', (err, decoded) => {
+      jwt.verify(cleanToken, process.env.JWT_SECRET, (err, decoded) => {
         if (err) {
           return next(new Error('Authentication error: Invalid token'));
         }

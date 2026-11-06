@@ -8,11 +8,11 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/api': {
-        target: 'http://localhost:5002',
+        target: `http://localhost:${process.env.API_PORT || 5002}`,
         changeOrigin: true,
       },
       '/socket.io': {
-        target: 'http://localhost:5002',
+        target: `http://localhost:${process.env.API_PORT || 5002}`,
         ws: true,
       }
     }

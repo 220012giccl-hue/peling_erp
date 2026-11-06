@@ -1,14 +1,21 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { getDefaultRoute } from '../utils/routing';
+import { getHomeRoute } from '../utils/routing';
 
-const PrivateRoute = ({ children, roles }) => {
-  const { token, user, loading } = useAuth();
+// roles: legacy users.role check (older pages). perm: right code or list (any of them).
+const PrivateRoute = ({ children, roles, perm }) => {
+  const { token, user, loading, canAny } = useAuth();
+  const location = useLocation();
 
   if (loading) return <div>Loading...</div>;
   if (!token) return <Navigate to="/login" />;
-  if (roles && !roles.includes(user?.role)) return <Navigate to={getDefaultRoute(user?.role)} />;
+  const allowed = (!roles || user?.isOwner || roles.includes(user?.role))
+    && (!perm || canAny(Array.isArray(perm) ? perm : [perm]));
+  if (!allowed) {
+    const home = getHomeRoute(canAny);
+    return <Navigate to={home === location.pathname ? '/welcome' : home} replace />;
+  }
 
   return children;
 };

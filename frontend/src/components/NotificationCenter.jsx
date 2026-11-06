@@ -1,171 +1,95 @@
-import React, { useState, useEffect } from 'react';
+// Bell with what needs attention in the selected warehouse: approvals waiting for me,
+// my approved requests, passes at the gate, low stock, pending leaves (HR).
+// Refreshes every minute and at once when the server pushes an 'erp:notify' event.
+import React, { useState, useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, AlertTriangle, Calendar, DollarSign, X, Check, ArrowRight } from 'lucide-react';
-import { inventoryAPI, leaveAPI, expenseAPI } from '../api';
+import { Bell, AlertTriangle, ClipboardCheck, DoorOpen, Calendar, CheckCircle, X } from 'lucide-react';
+import { io } from 'socket.io-client';
 import { useNavigate } from 'react-router-dom';
+import { erp, leaveAPI } from '../api';
+import { useAuth } from '../context/AuthContext';
 
-const NotificationCenter = ({ user }) => {
+const NotificationCenter = () => {
   const navigate = useNavigate();
-  const [notifications, setNotifications] = useState([]);
-  const [showDropdown, setShowDropdown] = useState(false);
+  const { user, can, canAny, warehouseId, token } = useAuth();
+  const [items, setItems] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [dismissed, setDismissed] = useState([]);
+
+  const load = useCallback(async () => {
+    if (!token || !warehouseId) return;
+    const out = [];
+    const safe = (p) => p.catch(() => ({ data: [] }));
+    const jobs = [];
+    if (canAny(['approval.view', 'po.approve', 'stock.adjust.approve', 'expense.approve', 'sale.discount.approve'])) {
+      jobs.push(safe(erp.get('/approvals', { status: 'pending' })).then(r => {
+        const mine = r.data.filter(a => a.canDecide);
+        if (mine.length) out.push({ id: 'approvals', icon: <ClipboardCheck size={18} color="#b45309" />, title: 'Approvals waiting', message: `${mine.length} request(s) need your decision`, link: '/approvals' });
+      }));
+    }
+    jobs.push(safe(erp.get('/approvals/mine')).then(r => {
+      const ok = r.data.filter(a => a.status === 'approved');
+      if (ok.length) out.push({ id: 'mine', icon: <CheckCircle size={18} color="#15803d" />, title: 'Your request was approved', message: `${ok.length} approved — continue the sale/order to use it`, link: '/pos' });
+    }));
+    if (can('gatepass.verify')) {
+      jobs.push(safe(erp.get('/gate-passes', { status: 'issued' })).then(r => {
+        if (r.data.length) out.push({ id: 'gate', icon: <DoorOpen size={18} color="var(--theme-primary)" />, title: 'Passes at the gate', message: `${r.data.length} pass(es) waiting to be verified`, link: '/gate' });
+      }));
+    }
+    if (canAny(['stock.view', 'po.create'])) {
+      jobs.push(safe(erp.get('/stock', { low: 1 })).then(r => {
+        if (r.data.length) out.push({ id: 'low', icon: <AlertTriangle size={18} color="#f59e0b" />, title: 'Low stock', message: `${r.data.length} size(s) at or below minimum`, link: '/stock' });
+      }));
+    }
+    if (['admin', 'hr', 'manager'].includes(user?.role)) {
+      jobs.push(safe(leaveAPI.getPending()).then(r => {
+        if (r.data?.length) out.push({ id: 'leave', icon: <Calendar size={18} color="var(--theme-primary)" />, title: 'Pending leave requests', message: `${r.data.length} waiting`, link: '/leaves' });
+      }));
+    }
+    await Promise.all(jobs);
+    setItems(out);
+  }, [token, warehouseId, user, can, canAny]);
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      try {
-        const newNotifs = [];
+    load();
+    const t = setInterval(load, 60000);
+    let socket = null;
+    try {
+      socket = io('/', { auth: { token }, transports: ['websocket', 'polling'] });
+      socket.on('erp:notify', () => load());
+    } catch { /* socket optional */ }
+    return () => { clearInterval(t); socket?.disconnect(); };
+  }, [load, token]);
 
-        // 1. Check Low Stock
-        if (['admin', 'inventory', 'manager'].includes(user?.role)) {
-          const stockRes = await inventoryAPI.getAlerts();
-          if (stockRes.data.lowStock?.length > 0) {
-            newNotifs.push({
-              id: 'stock-' + Date.now(),
-              type: 'inventory',
-              title: 'Low Stock Alert',
-              message: `${stockRes.data.lowStock.length} items are below minimum stock level.`,
-              icon: <AlertTriangle size={18} color="#f59e0b" />,
-              link: '/inventory'
-            });
-          }
-        }
-
-        // 2. Check Pending Leaves
-        if (['admin', 'hr', 'manager'].includes(user?.role)) {
-          const leaveRes = await leaveAPI.getPending();
-          if (leaveRes.data?.length > 0) {
-            newNotifs.push({
-              id: 'leave-' + Date.now(),
-              type: 'hr',
-              title: 'Pending Leave Requests',
-              message: `There are ${leaveRes.data.length} leave requests awaiting approval.`,
-              icon: <Calendar size={18} color="var(--theme-primary)" />,
-              link: '/leaves'
-            });
-          }
-        }
-
-        // 3. Check Pending Expenses
-        if (['admin', 'manager'].includes(user?.role)) {
-          const expenseRes = await expenseAPI.getPending();
-          if (expenseRes.data?.length > 0) {
-            newNotifs.push({
-              id: 'expense-' + Date.now(),
-              type: 'finance',
-              title: 'Pending Expenses',
-              message: `${expenseRes.data.length} expenses are waiting for your review.`,
-              icon: <DollarSign size={18} color="#10b981" />,
-              link: '/expenses'
-            });
-          }
-        }
-
-        setNotifications(newNotifs);
-      } catch (err) {
-        console.error('Notification fetch failed', err);
-      }
-    };
-
-    fetchNotifications();
-    const interval = setInterval(fetchNotifications, 10000); // Check every 10s
-    return () => clearInterval(interval);
-  }, [user]);
+  const visible = items.filter(i => !dismissed.includes(i.id));
 
   return (
-    <div style={{ position: 'fixed', top: 24, right: 40, zIndex: 1000, display: 'flex', gap: 12, alignItems: 'center' }}>
-      
-      {/* Search/User Bar Placeholder or similar if needed, but we just want the Bell */}
-      <div style={{ position: 'relative' }}>
-        <motion.button 
-          whileHover={{ scale: 1.05 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={() => setShowDropdown(!showDropdown)}
-          style={{ 
-            width: 48, height: 48, borderRadius: 16, background: 'var(--bg-surface)', 
-            border: '1px solid var(--border-main)', boxShadow: '0 8px 30px rgba(0,0,0,0.06)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
-            position: 'relative'
-          }}
-        >
-          <Bell size={20} color="#64748b" />
-          {notifications.length > 0 && (
-            <span style={{ 
-              position: 'absolute', top: 12, right: 12, width: 10, height: 10, 
-              background: '#ef4444', borderRadius: '50%', border: '2px solid white' 
-            }} />
-          )}
-        </motion.button>
-
-        <AnimatePresence>
-          {showDropdown && (
-            <motion.div 
-              initial={{ opacity: 0, y: 10, scale: 0.95 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 10, scale: 0.95 }}
-              style={{ 
-                position: 'absolute', top: 60, right: 0, width: 320, background: 'var(--bg-surface)',
-                borderRadius: 24, border: '1px solid rgba(0,0,0,0.08)', boxShadow: '0 20px 50px rgba(0,0,0,0.1)',
-                padding: '20px 0', overflow: 'hidden'
-              }}
-            >
-              <div style={{ padding: '0 20px 16px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontWeight: 900, fontSize: 16 }}>Notifications</span>
-                <span style={{ fontSize: 11, fontWeight: 800, background: 'var(--bg-hover)', padding: '4px 10px', borderRadius: 100, color: 'var(--text-muted)' }}>
-                  {notifications.length} New
-                </span>
+    <div style={{ position: 'fixed', top: 24, right: 24, zIndex: 100 }}>
+      <button onClick={() => setOpen(!open)} style={{ width: 48, height: 48, borderRadius: 14, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', cursor: 'pointer', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <Bell size={20} color="var(--text-main)" />
+        {visible.length > 0 && <span style={{ position: 'absolute', top: 10, right: 10, width: 10, height: 10, borderRadius: '50%', background: '#ef4444', border: '2px solid var(--bg-surface)' }} />}
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
+            style={{ position: 'absolute', top: 60, right: 0, width: 360, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.12)', overflow: 'hidden' }}>
+            <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-main)', fontWeight: 900, color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between' }}>
+              <span>Needs attention</span><span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{visible.length}</span>
+            </div>
+            {visible.length === 0 && <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontWeight: 700 }}>Nothing waiting for you</div>}
+            {visible.map(n => (
+              <div key={n.id} style={{ display: 'flex', gap: 12, padding: 14, borderBottom: '1px solid var(--border-main)', alignItems: 'flex-start' }}>
+                <div style={{ marginTop: 2 }}>{n.icon}</div>
+                <div style={{ flex: 1, cursor: 'pointer' }} onClick={() => { navigate(n.link); setOpen(false); }}>
+                  <div style={{ fontWeight: 800, fontSize: 14, color: 'var(--text-main)' }}>{n.title}</div>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>{n.message}</div>
+                </div>
+                <button onClick={() => setDismissed([...dismissed, n.id])} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}><X size={16} color="var(--text-muted)" /></button>
               </div>
-
-              <div style={{ maxHeight: 400, overflowY: 'auto' }}>
-                {notifications.length === 0 ? (
-                  <div style={{ padding: 40, textAlign: 'center', color: 'var(--text-muted)' }}>
-                    <Check size={32} style={{ marginBottom: 12, opacity: 0.3 }} />
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>All caught up!</div>
-                  </div>
-                ) : (
-                  notifications.map(n => (
-                    <div 
-                      key={n.id} 
-                      onClick={() => { navigate(n.link); setShowDropdown(false); }}
-                      style={{ 
-                        padding: '16px 20px', borderBottom: '1px solid #f8fafc', cursor: 'pointer',
-                        display: 'flex', gap: 14, transition: 'background 0.2s'
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#f8fafc'}
-                      onMouseLeave={e => e.currentTarget.style.background = 'white'}
-                    >
-                      <div style={{ width: 40, height: 40, borderRadius: 12, background: 'rgba(0,0,0,0.03)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        {n.icon}
-                      </div>
-                      <div style={{ flex: 1 }}>
-                        <div style={{ fontSize: 14, fontWeight: 800, color: 'var(--text-main)', marginBottom: 2 }}>{n.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 500, lineHeight: 1.4 }}>{n.message}</div>
-                      </div>
-                      <div style={{ alignSelf: 'center' }}>
-                        <ArrowRight size={14} color="#cbd5e1" />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
-
-      {/* Profile Summary */}
-      <div style={{ 
-        height: 48, padding: '0 16px', borderRadius: 16, background: 'var(--bg-surface)', 
-        border: '1px solid var(--border-main)', boxShadow: '0 8px 30px rgba(0,0,0,0.06)',
-        display: 'flex', alignItems: 'center', gap: 12
-      }}>
-        <div style={{ width: 32, height: 32, borderRadius: 10, background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 12 }}>
-          {user?.name?.[0]}
-        </div>
-        <div>
-          <div style={{ fontSize: 13, fontWeight: 800, color: 'var(--text-main)' }}>{user?.name}</div>
-          <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>{user?.role}</div>
-        </div>
-      </div>
-
+            ))}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

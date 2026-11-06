@@ -26,7 +26,13 @@ const Supplier = sequelize.define('Supplier', {
   },
   category: {
     type: DataTypes.STRING, // e.g. "Pharmacy", "Groceries"
-  }
+  },
+  code: { type: DataTypes.STRING(20), allowNull: true, unique: true },
+  city: { type: DataTypes.STRING(80) },
+  taxNo: { type: DataTypes.STRING(30) },
+  paymentTermsDays: { type: DataTypes.INTEGER, defaultValue: 0 },
+  openingBalance: { type: DataTypes.DECIMAL(14, 2), defaultValue: 0 },
+  isActive: { type: DataTypes.BOOLEAN, defaultValue: true },
 }, {
   tableName: 'suppliers',
   freezeTableName: true,
