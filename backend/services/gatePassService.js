@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { GatePass, GatePassItem } = require('../models');
 const sequenceService = require('./sequenceService');
 const { round3 } = require('../utils/money');
+const { notify } = require('./approvalService');
 
 // items: [{ variantId, unitId, factor, qty, qtyPcs, refItemId }]
 async function create({ warehouseId, direction, type, refType, refId, refNo, partyType, partyId, partyName,
@@ -19,6 +20,7 @@ async function create({ warehouseId, direction, type, refType, refId, refNo, par
     gatePassId: gp.id, variantId: i.variantId, unitId: i.unitId, factor: i.factor, qty: round3(i.qty),
     qtyPcs: round3(i.qtyPcs), refItemId: i.refItemId || null,
   })), { transaction });
+  if (transaction) transaction.afterCommit(() => notify({ kind: 'gatepass_issued', warehouseId, gatePassId: gp.id }));
   return gp;
 }
 

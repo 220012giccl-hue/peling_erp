@@ -3,13 +3,15 @@ const express = require('express');
 const { Op } = require('sequelize');
 const { sequelize, Role, Permission, RolePermission, RoleLimit, UserWarehouseRole, Warehouse } = require('../models');
 const { auth } = require('../middleware/auth');
+const warehouseScope = require('../middleware/warehouseScope');
 const permit = require('../middleware/permit');
 const permissionService = require('../services/permissionService');
 const auditService = require('../services/auditService');
 const { LIMIT_KEYS } = require('../rbac/catalog');
 const router = express.Router();
 
-router.use(auth);
+// warehouseScope so a Warehouse Head (rights only inside their warehouse) can read roles.
+router.use(auth, warehouseScope);
 
 const fail = (status, message) => Object.assign(new Error(message), { status });
 

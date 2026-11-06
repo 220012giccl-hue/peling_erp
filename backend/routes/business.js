@@ -7,6 +7,12 @@ const permit = require('../middleware/permit');
 const { handle, fail } = require('../utils/http');
 const router = express.Router();
 
+// Name and logo for the login page (no login needed).
+router.get('/public', handle(async () => {
+  const p = await BusinessProfile.findOne({ attributes: ['name', 'logoUrl'] });
+  return p || { name: 'ERP' };
+}));
+
 router.use(auth, warehouseScope);
 
 const SETTING_DEFAULTS = {

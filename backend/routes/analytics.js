@@ -46,7 +46,7 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
     WHERE r.status='posted' AND r.postedAt BETWEEN :from AND :to ${s('r').clause}
     GROUP BY r.warehouseId, i.saleType`, r('r'));
 
-  const refunds = await q(`SELECT c.warehouseId, SUM(c.amount) total FROM cash_book c WHERE c.refType='refund' AND c.entryDate BETWEEN :from AND :to ${s('c').clause} GROUP BY c.warehouseId`, r('c'));
+  const refunds = await q(`SELECT c.warehouseId, SUM(c.amount) total, SUM(CASE WHEN c.entryDate >= :today THEN c.amount ELSE 0 END) todayTotal FROM cash_book c WHERE c.refType='refund' AND c.entryDate BETWEEN :from AND :to ${s('c').clause} GROUP BY c.warehouseId`, r('c'));
   const credit = await q(`SELECT i.warehouseId, SUM(i.dueAmount) total, COUNT(*) cnt FROM invoices i WHERE i.status='posted' AND i.dueAmount > 0 ${s('i').clause} GROUP BY i.warehouseId`, r('i'));
   const stock = await q(`SELECT w.warehouseId, SUM(w.qty * w.avgCost) value, SUM(CASE WHEN COALESCE(w.minStock, v.minStock) > 0 AND w.qty <= COALESCE(w.minStock, v.minStock) THEN 1 ELSE 0 END) lowCount
     FROM warehouse_stock w JOIN product_variants v ON v.id=w.variantId WHERE 1=1 ${s('w').clause} GROUP BY w.warehouseId`, r('w'));
@@ -81,7 +81,7 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
       warehouse: w,
       salesBooked: sum(f(booked), 'total'), salesBookedToday: sum(f(booked), 'todayTotal'),
       retailBooked: sum(f(booked, x => x.saleType === 'retail'), 'total'), wholesaleBooked: sum(f(booked, x => x.saleType === 'wholesale'), 'total'),
-      revenueReceived: n(sum(f(received), 'total') - refund), revenueToday: sum(f(received), 'todayTotal'),
+      revenueReceived: n(sum(f(received), 'total') - refund), revenueToday: n(sum(f(received), 'todayTotal') - sum(f(refunds), 'todayTotal')),
       retailReceived: sum(f(received, x => x.saleType === 'retail'), 'total'), wholesaleReceived: sum(f(received, x => x.saleType === 'wholesale'), 'total'),
       refunds: refund,
       creditOutstanding: sum(f(credit), 'total'),

@@ -218,8 +218,8 @@ test('changing warehouse code changes prefix of new documents only', async () =>
 });
 
 test('removed public endpoints no longer leak users or customers', async () => {
-  expect((await api().get('/api/public/users')).status).toBe(404);
-  expect((await api().get('/api/public/customers')).status).toBe(404);
-  const p = await api().get('/api/public/products');
-  expect(p.status).toBe(200);
+  // The whole legacy module is off unless LEGACY_PORTAL=1 (410 Gone).
+  expect((await api().get('/api/public/users')).status).toBe(410);
+  expect((await api().get('/api/public/customers')).status).toBe(410);
+  expect((await api().get('/api/sales/history')).status).toBe(410);
 });

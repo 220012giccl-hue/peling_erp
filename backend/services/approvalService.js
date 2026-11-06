@@ -5,10 +5,19 @@ const { Approval } = require('../models');
 
 const fail = (message, status = 400, extra = {}) => Object.assign(new Error(message), { status, ...extra });
 
+const socket = require('../socket');
+
+function notify(payload) {
+  try { socket.getIo()?.emit('erp:notify', payload); } catch { /* sockets are optional */ }
+}
+
 async function request({ warehouseId, type, refType, refId, requestedBy, amount, details, requiredLimitKey }, transaction) {
-  return Approval.create({
+  const a = await Approval.create({
     warehouseId, type, refType, refId, requestedBy, requestedAt: new Date(), amount, details, requiredLimitKey, status: 'pending',
   }, { transaction });
+  const emit = () => notify({ kind: 'approval_requested', type, warehouseId, approvalId: a.id });
+  if (transaction) transaction.afterCommit(emit); else emit();
+  return a;
 }
 
 // Throws the standard "needs approval" error after creating the request.
@@ -32,4 +41,4 @@ async function consume(approvalId, type, { warehouseId, amount } = {}, transacti
   return true;
 }
 
-module.exports = { request, requireApproval, consume };
+module.exports = { request, requireApproval, consume, notify };

@@ -14,28 +14,18 @@ import {
 } from 'framer-motion';
 
 import Sidebar from './components/Sidebar';
-import AIAgent from './components/AIAgent';
 import NotificationCenter from './components/NotificationCenter';
 
 // ======================================================
 // PAGES
 // ======================================================
 
-import Dashboard from './pages/Dashboard';
-import Inventory from './pages/Inventory';
-import Sales from './pages/Sales';
-import SalesHistory from './pages/SalesHistory';
 import HR from './pages/HR';
 
 import Employees from './pages/Employees';
 import AddEmployee from './pages/AddEmployee';
 import EmployeeProfile from './pages/EmployeeProfile';
 
-import Customers from './pages/Customers';
-import Manager from './pages/Manager';
-import Returns from './pages/Returns';
-import CustomerOrders from './pages/CustomerOrders';
-import Revenue from './pages/Revenue';
 import Users from './pages/Users';
 import Attendance from './pages/Attendance';
 import Leaves from './pages/Leaves';
@@ -48,21 +38,10 @@ import EmployeeLeaveForm from './pages/EmployeeLeaveForm';
 
 import Payroll from './pages/Payroll';
 import ShiftAudit from './pages/ShiftAudit';
-import Suppliers from './pages/Suppliers';
-import EODReport from './pages/EODReport';
-import Expenses from './pages/Expenses';
-import Delivery from './pages/Delivery';
 
 import Login from './pages/Login';
 import Landing from './pages/Landing';
 
-import ProjectCosting from './pages/ProjectCosting';
-import Loans from './pages/Loans';
-import BIDashboard from './pages/BIDashboard';
-import Reports from './pages/Reports';
-import AlertCenter from './pages/AlertCenter';
-import Overtime from './pages/Overtime';
-import Migration from './pages/Migration';
 import ChangePassword from './pages/ChangePassword';
 import Warehouses from './pages/Warehouses';
 import RolesPermissions from './pages/RolesPermissions';
@@ -268,11 +247,6 @@ function AppContent() {
         user={user}
       />
 
-      {/* ==================================================
-          AI AGENT
-      ================================================== */}
-
-      <AIAgent />
 
       {/* ==================================================
           MAIN
@@ -324,140 +298,43 @@ function AppContent() {
                   MANAGER
               ======================================== */}
 
-              <Route
-                path="/manager"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Manager />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   RETURNS
               ======================================== */}
 
-              <Route
-                path="/returns"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Returns />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   CUSTOMER ORDERS (Portal)
               ======================================== */}
 
-              <Route
-                path="/customer-orders"
-                element={
-                  <PageTransition>
-                    <CustomerOrders />
-                  </PageTransition>
-                }
-              />
+              
 
               {/* ========================================
                   INVENTORY
               ======================================== */}
 
-              <Route
-                path="/inventory"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'inventory',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Inventory
-                        user={user}
-                      />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   SALES
               ======================================== */}
 
-              <Route
-                path="/sales"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'cashier',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Sales />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   SALES HISTORY
               ======================================== */}
 
-              <Route
-                path="/sales/history"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'cashier',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <SalesHistory />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   REVENUE
               ======================================== */}
 
-              <Route
-                path="/revenue"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                      'finance',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Revenue />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   HR
@@ -671,164 +548,49 @@ function AppContent() {
                   PROJECT COSTING
               ======================================== */}
 
-              <Route
-                path="/project-costing"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'hr',
-                      'finance',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <ProjectCosting />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   LOANS
               ======================================== */}
 
-              <Route
-                path="/loans"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'hr',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Loans />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   BI DASHBOARD
               ======================================== */}
 
-              <Route
-                path="/bi-dashboard"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <BIDashboard />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   REPORTS
               ======================================== */}
 
-              <Route
-                path="/reports"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'hr',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Reports />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   ALERTS
               ======================================== */}
 
-              <Route
-                path="/alerts"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'hr',
-                    ]}
-                  >
-                    <PageTransition>
-                      <AlertCenter />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   OVERTIME
               ======================================== */}
 
-              <Route
-                path="/overtime"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'hr',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Overtime />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   MIGRATION
               ======================================== */}
 
-              <Route
-                path="/migration"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Migration />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   SUPPLIERS
               ======================================== */}
 
-              <Route
-                path="/suppliers"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'inventory',
-                      'manager',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Suppliers />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   CUSTOMERS
@@ -849,22 +611,22 @@ function AppContent() {
                   EXPENSES
               ======================================== */}
 
-              <Route
-                path="/expenses"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                      'expenses',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Expenses />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
+
+              {/* Old screens now live in the multi-warehouse modules */}
+              <Route path="/sales" element={<Navigate to="/pos" replace />} />
+              <Route path="/sales/history" element={<Navigate to="/invoices" replace />} />
+              <Route path="/inventory" element={<Navigate to="/items" replace />} />
+              <Route path="/returns" element={<Navigate to="/invoices" replace />} />
+              <Route path="/suppliers" element={<Navigate to="/purchases" replace />} />
+              <Route path="/expenses" element={<Navigate to="/cash" replace />} />
+              <Route path="/reports" element={<Navigate to="/business-reports" replace />} />
+              <Route path="/revenue" element={<Navigate to="/customers" replace />} />
+              <Route path="/manager" element={<Navigate to="/" replace />} />
+              <Route path="/eod" element={<Navigate to="/cash" replace />} />
+              <Route path="/bi-dashboard" element={<Navigate to="/" replace />} />
+              <Route path="/customer-orders" element={<Navigate to="/welcome" replace />} />
+              <Route path="/delivery" element={<Navigate to="/gate" replace />} />
 
               {/* ========================================
                   MULTI-WAREHOUSE ERP
@@ -1058,44 +820,13 @@ function AppContent() {
                   EOD
               ======================================== */}
 
-              <Route
-                path="/eod"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                      'cashier',
-                      'operations',
-                    ]}
-                  >
-                    <PageTransition>
-                      <EODReport />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   DELIVERY
               ======================================== */}
 
-              <Route
-                path="/delivery"
-                element={
-                  <PrivateRoute
-                    roles={[
-                      'admin',
-                      'manager',
-                      'operations',
-                    ]}
-                  >
-                    <PageTransition>
-                      <Delivery />
-                    </PageTransition>
-                  </PrivateRoute>
-                }
-              />
+              
 
               {/* ========================================
                   FALLBACK

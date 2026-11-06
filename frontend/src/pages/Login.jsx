@@ -19,13 +19,13 @@ const Login = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
-  const [companyName, setCompanyName] = useState('GlobalAI ERP');
+  const [companyName, setCompanyName] = useState('Paneling ERP');
   const [showForgotPass, setShowForgotPass] = useState(false);
 
   React.useEffect(() => {
     import('../api').then(module => {
-      module.settingsAPI.get().then(res => {
-        if (res.data?.companyName) setCompanyName(res.data.companyName);
+      module.erp.get('/business/public').then(res => {
+        if (res.data?.name) setCompanyName(res.data.name);
       }).catch(() => {});
     });
   }, []);

@@ -45,8 +45,6 @@ const Sidebar = () => {
     { name: t('attendance'), icon: <Clock size={18} />,            path: '/attendance', roles: ['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses'] },
     { name: t('leaves'),     icon: <Calendar size={18} />,         path: '/leaves',    roles: ['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses'] },
     { name: t('payroll'),    icon: <DollarSign size={18} />,       path: '/payroll',   roles: ['admin', 'hr'] },
-    { name: 'Overtime',      icon: <Clock size={18} />,            path: '/overtime',  roles: ['admin', 'hr'] },
-    { name: t('loans'),      icon: <DollarSign size={18} />,       path: '/loans',     roles: ['admin', 'hr'] },
   ];
 
   // Admin screens are shown by right, not by old role.

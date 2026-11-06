@@ -149,7 +149,7 @@ const ROLES = [
   { code: 'accountant', name: 'Accountant', rank: 40, scope: 'warehouse', legacyRole: 'finance',
     permissions: ['dashboard.view', 'warehouse.view', 'product.view', 'price.view', 'cost.view', 'profit.view',
       'stock.view', 'supplier.view', 'po.view', 'customer.view', 'sale.view', 'sale.viewAll',
-      'receipt.create', 'receipt.post', 'receipt.reverse', 'spay.create', 'spay.post',
+      'receipt.create', 'receipt.post', 'receipt.reverse', 'spay.create', 'spay.post', 'pbill.create', 'pbill.approveMismatch',
       'cash.view', 'cashbook.view', 'bank.manage', 'expense.create', 'expense.approve',
       'report.sales', 'report.purchase', 'report.stock', 'report.party', 'report.cash', 'report.tax',
       'report.profit', 'report.export', 'approval.view'],

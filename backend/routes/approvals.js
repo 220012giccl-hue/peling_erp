@@ -6,6 +6,7 @@ const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
 const permit = require('../middleware/permit');
 const permissionService = require('../services/permissionService');
+const approvalService = require('../services/approvalService');
 const auditService = require('../services/auditService');
 const { handle, tx, fail, scopeWhere, page } = require('../utils/http');
 const stockActions = require('./stock').actions;
@@ -85,6 +86,7 @@ router.post('/:id/:decision(approve|reject)', handle(async (req) => tx(async (t)
     await a.update({ status: 'rejected', decidedBy: req.user.id, decidedAt: new Date(), comment: req.body.comment || null }, { transaction: t });
   }
   await auditService.log(req, { module: 'approvals', action: req.params.decision.toUpperCase(), recordType: 'approval', recordId: a.id, newValue: { type: a.type, refId: a.refId }, warehouseId: a.warehouseId }, t);
+  t.afterCommit(() => approvalService.notify({ kind: `approval_${req.params.decision}d`, type: a.type, warehouseId: a.warehouseId, approvalId: a.id, requestedBy: a.requestedBy }));
   return a;
 })));
 

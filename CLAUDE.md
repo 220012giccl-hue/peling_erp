@@ -29,7 +29,10 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 ```
 - DB: local XAMPP MariaDB 10.4, root/no password, database `erp_paneling`. Migrations: `backend/migrations/001–004` via Umzug (`db/migrator.js`). **Never** use `sequelize.sync({force})`; the old `seed`/`db:init` scripts were removed on purpose.
 - Owner seeded by migration 002 (`owner@erp.local`, temp password printed once at setup; must change at first login).
-- Sample items (9, `isSample=1`) come from migration 004; remove with `node scripts/remove-samples.js` before go-live. Real items via the Excel template on the Items screen.
+- Sample items (9, `isSample=1`) come from migration 004; `npm run seed:demo` replaces them with full demo data (3 warehouses, 15 users, 43 sizes, transactions; logins at the end of README.md). Real items via the Excel template on the Items screen.
+- Old single-store routes (`/api/sales, inventory, suppliers, returns, customers, public, rides, manager, expenses, reports, settings`) answer 410 unless `LEGACY_PORTAL=1`. Their frontend pages were removed from App.jsx (old URLs redirect). HR pages stay.
+- Daily jobs: `npm run db:backup` (mysqldump → backend/backups, keeps 30), `npm run stock:check`; `scripts/windows-schedule.ps1` registers both in Task Scheduler.
+- Sockets: server emits `erp:notify` on approval request/decision and gate pass issue; `NotificationCenter.jsx` listens and refreshes.
 - Branch: `feature/multi-warehouse-rbac` — committed 2026-11-06 (538eba7). Not merged to `main`, not pushed.
 
 ## Code map (backend)
@@ -52,7 +55,7 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 
 ## Still open
 - UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.
-- Old customer portal (`CustomerOrders.jsx`) still writes to legacy `sales`; move to `invoices` later.
-- Live notifications (approval arrived etc.) not sent; `notifications` table unused.
-- Schedule `npm run stock:check` daily (Task Scheduler) and a daily DB backup.
+- Old customer portal is switched off (LEGACY_PORTAL). A new online-order flow on `invoices` is future work.
+- Deployment to a server reachable by the branches (HTTPS, process manager) is not done; dev runs on localhost.
+- `vite.config.js` reads `API_PORT` (default 5002) so a second backend can be tested on another port.
 - Merge to `main` / push when the owner is ready.

@@ -10,7 +10,9 @@
     "migrate": "node db/migrator.js up",
     "migrate:status": "node db/migrator.js status",
     "test": "jest --runInBand",
-    "stock:check": "node scripts/check-stock.js"
+    "stock:check": "node scripts/check-stock.js",
+    "db:backup": "node scripts/backup-db.js",
+    "seed:demo": "node scripts/seed-demo.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

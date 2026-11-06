@@ -84,12 +84,17 @@ app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth/customer-login', loginLimiter);
 
 // Routes
-app.use('/api/public', require('./routes/public'));
-app.use('/api/sales', require('./routes/sales'));
-app.use('/api/returns', require('./routes/returns'));
-app.use('/api/customers', require('./routes/customers'));
+// Old single-store modules (legacy POS, inventory, customer portal, rides). They write to the
+// old tables, not to the multi-warehouse stock, so they are off unless LEGACY_PORTAL=1.
+const legacy = (name) => (process.env.LEGACY_PORTAL === '1'
+  ? require(`./routes/${name}`)
+  : (req, res) => res.status(410).json({ message: `The old ${name} module is switched off. Use the multi-warehouse screens.` }));
+app.use('/api/public', legacy('public'));
+app.use('/api/sales', legacy('sales'));
+app.use('/api/returns', legacy('returns'));
+app.use('/api/customers', legacy('customers'));
 app.use('/api/auth', require('./routes/auth'));
-app.use('/api/inventory', require('./routes/inventory'));
+app.use('/api/inventory', legacy('inventory'));
 app.use('/api/hr', require('./routes/hr'));
 app.use('/api/users', require('./routes/users'));
 app.use('/api/warehouses', require('./routes/warehouses'));
@@ -108,17 +113,16 @@ app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/analytics/reports', require('./routes/moreReports'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/shifts', require('./routes/shifts'));
-app.use('/api/manager', require('./routes/manager'));
+app.use('/api/manager', legacy('manager'));
 app.use('/api/employees', require('./routes/employees'));
 app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/leaves', require('./routes/leaves'));
 app.use('/api/payroll', require('./routes/payroll'));
-app.use('/api/expenses', require('./routes/expenses'));
-app.use('/api/settings', require('./routes/settings'));
-
-app.use('/api/suppliers', require('./routes/suppliers'));
-app.use('/api/rides', require('./routes/rides'));
-app.use('/api/reports', require('./routes/reports'));
+app.use('/api/expenses', legacy('expenses'));
+app.use('/api/settings', legacy('settings'));
+app.use('/api/suppliers', legacy('suppliers'));
+app.use('/api/rides', legacy('rides'));
+app.use('/api/reports', legacy('reports'));
 
 // Health Check Endpoint
 app.get('/api/health', (req, res) => {
