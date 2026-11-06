@@ -9,11 +9,11 @@ export const inputStyle = {
 };
 
 export const card = {
-  background: 'var(--bg-surface)', borderRadius: 20, padding: 24, border: '1px solid var(--border-main)',
+  background: 'var(--bg-surface)', borderRadius: 20, padding: 24, border: '1px solid var(--border-main)', boxShadow: 'var(--shadow-card)',
 };
 
 export const Page = ({ title, subtitle, actions, children }) => (
-  <div style={{ padding: 40, minHeight: '100vh', background: 'var(--bg-body)', fontFamily: "'Outfit', sans-serif" }}>
+  <div className="erp-page">
     <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 16, flexWrap: 'wrap' }}>
       <div>
         <h1 style={{ fontSize: 30, fontWeight: 900, color: 'var(--text-main)', margin: 0 }}>{title}</h1>
@@ -27,9 +27,9 @@ export const Page = ({ title, subtitle, actions, children }) => (
 
 export const Button = ({ variant = 'primary', children, style, ...rest }) => {
   const variants = {
-    primary: { background: '#0f172a', color: 'white', border: 'none' },
+    primary: { background: 'var(--btn-bg, #0f172a)', color: 'var(--btn-text, #fff)', border: 'none' },
     theme: { background: 'var(--theme-primary)', color: 'white', border: 'none' },
-    ghost: { background: 'transparent', color: 'var(--text-main)', border: '1px solid var(--border-main)' },
+    ghost: { background: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-main)' },
     danger: { background: '#fff1f2', color: '#e11d48', border: '1px solid #fecdd3' },
     success: { background: '#f0fdf4', color: '#16a34a', border: '1px solid #bbf7d0' },
   };
@@ -58,10 +58,10 @@ export const Badge = ({ color = '#475569', bg = '#f1f5f9', children }) => (
 export const Modal = ({ open, onClose, title, width = 560, children }) => (
   <AnimatePresence>
     {open && (
-      <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <div className="erp-modal-wrap" style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}
           style={{ position: 'absolute', inset: 0, background: 'rgba(15,23,42,0.35)' }} />
-        <motion.div initial={{ scale: 0.95, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95 }}
+        <motion.div className="erp-modal" initial={{ scale: 0.95, y: 16 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.95 }}
           style={{ background: 'var(--bg-surface)', borderRadius: 24, width: '100%', maxWidth: width, maxHeight: '90vh', overflowY: 'auto', position: 'relative', padding: 28 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
             <h2 style={{ fontSize: 20, fontWeight: 900, margin: 0, color: 'var(--text-main)' }}>{title}</h2>

@@ -124,6 +124,8 @@ function AppContent() {
   } = useAuth();
 
   const location = useLocation();
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  React.useEffect(() => { setMenuOpen(false); }, [location.pathname]);
 
   const {
     isRTL,
@@ -191,16 +193,6 @@ function AppContent() {
   // SIDEBAR / MAIN CONTENT
   // ====================================================
 
-  const mainStyle = isRTL
-    ? {
-        marginRight: 292,
-        width: 'calc(100% - 292px)',
-      }
-    : {
-        marginLeft: 292,
-        width: 'calc(100% - 292px)',
-      };
-
   // ====================================================
   // AUTHENTICATED APP
   // ====================================================
@@ -237,7 +229,14 @@ function AppContent() {
       <Sidebar
         onLogout={logout}
         user={user}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
       />
+
+      <div className="erp-topbar">
+        <button onClick={() => setMenuOpen(true)} aria-label="Menu" style={{ width: 40, height: 40, borderRadius: 10, border: '1px solid var(--border-main)', background: 'var(--bg-surface)', color: 'var(--text-main)', fontSize: 20, cursor: 'pointer' }}>☰</button>
+        <span style={{ fontWeight: 900, color: 'var(--text-main)', fontSize: 15 }}>{user?.name}</span>
+      </div>
 
       {/* ==================================================
           NOTIFICATIONS
@@ -253,14 +252,8 @@ function AppContent() {
       ================================================== */}
 
       <div
-        className="
-          flex-1
-          flex
-          flex-col
-          relative
-          z-0
-        "
-        style={mainStyle}
+        className={`erp-main flex-1 flex flex-col relative z-0 ${isRTL ? 'rtl' : ''}`}
+        style={undefined}
       >
 
         <div

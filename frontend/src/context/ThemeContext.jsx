@@ -1,98 +1,78 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+// Appearance: light / dark / system mode + an accent colour, applied as CSS variables.
+// Stored per browser (erp_mode, erp_accent). Old `erp_theme` values are migrated.
+import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 
 const ThemeContext = createContext();
-
 export const useTheme = () => useContext(ThemeContext);
 
-export const themes = {
-  blue: { 
-    name: 'Blue Light',
-    primary: '#0a84ff', hover: '#0055ff', rgb: '10, 132, 255', 
-    c100: '#dbeafe', c500: '#3b82f6', c600: '#2563eb', c700: '#1d4ed8',
-    bgBody: '#f8fafc', bgSurface: '#ffffff', bgHover: '#f1f5f9',
-    textMain: '#0f172a', textMuted: '#64748b', borderMain: '#e2e8f0',
-    isDark: false
-  },
-  blueDark: {
-    name: 'Blue Dark',
-    primary: '#3b82f6', hover: '#60a5fa', rgb: '59, 130, 246',
-    c100: '#1e3a8a', c500: '#3b82f6', c600: '#2563eb', c700: '#1d4ed8',
-    bgBody: '#0f172a', bgSurface: '#1e293b', bgHover: '#334155',
-    textMain: '#f8fafc', textMuted: '#94a3b8', borderMain: '#334155',
-    isDark: true
-  },
-  gold: { 
-    name: 'Gold Dark (MERN)',
-    primary: '#eab308', hover: '#ca8a04', rgb: '234, 179, 8', 
-    c100: '#713f12', c500: '#eab308', c600: '#ca8a04', c700: '#a16207',
-    bgBody: '#111827', bgSurface: '#1f2937', bgHover: '#374151',
-    textMain: '#f9fafb', textMuted: '#9ca3af', borderMain: '#374151',
-    isDark: true
-  },
-  green: { 
-    name: 'Green Light',
-    primary: '#22c55e', hover: '#16a34a', rgb: '34, 197, 94', 
-    c100: '#dcfce7', c500: '#22c55e', c600: '#16a34a', c700: '#15803d',
-    bgBody: '#f8fafc', bgSurface: '#ffffff', bgHover: '#f1f5f9',
-    textMain: '#0f172a', textMuted: '#64748b', borderMain: '#e2e8f0',
-    isDark: false
-  },
-  purple: { 
-    name: 'Purple Dark',
-    primary: '#a855f7', hover: '#9333ea', rgb: '168, 85, 247', 
-    c100: '#3b0764', c500: '#a855f7', c600: '#9333ea', c700: '#7e22ce',
-    bgBody: '#0f172a', bgSurface: '#1e293b', bgHover: '#334155',
-    textMain: '#f8fafc', textMuted: '#94a3b8', borderMain: '#334155',
-    isDark: true
-  },
-  cream: { 
-    name: 'Cream Light',
-    primary: '#d4a373', hover: '#cc9660', rgb: '212, 163, 115', 
-    c100: '#faedcd', c500: '#d4a373', c600: '#cc9660', c700: '#b8824f',
-    bgBody: '#fdfbf7', bgSurface: '#ffffff', bgHover: '#f7ede2',
-    textMain: '#4a4036', textMuted: '#8b7d6b', borderMain: '#e8e0d5',
-    isDark: false
-  },
-  black: { 
-    name: 'Pure Black',
-    primary: '#ffffff', hover: '#f1f5f9', rgb: '255, 255, 255', 
-    c100: '#334155', c500: '#94a3b8', c600: '#cbd5e1', c700: '#f1f5f9',
-    bgBody: '#000000', bgSurface: '#111111', bgHover: '#222222',
-    textMain: '#ffffff', textMuted: '#a1a1aa', borderMain: '#333333',
-    isDark: true
-  }
+export const accents = {
+  blue: { name: 'Blue', primary: '#2563eb', hover: '#1d4ed8', rgb: '37, 99, 235', dark: { primary: '#60a5fa', hover: '#93c5fd', rgb: '96, 165, 250' } },
+  green: { name: 'Green', primary: '#16a34a', hover: '#15803d', rgb: '22, 163, 74', dark: { primary: '#4ade80', hover: '#86efac', rgb: '74, 222, 128' } },
+  teal: { name: 'Teal', primary: '#0d9488', hover: '#0f766e', rgb: '13, 148, 136', dark: { primary: '#2dd4bf', hover: '#5eead4', rgb: '45, 212, 191' } },
+  purple: { name: 'Purple', primary: '#7c3aed', hover: '#6d28d9', rgb: '124, 58, 237', dark: { primary: '#a78bfa', hover: '#c4b5fd', rgb: '167, 139, 250' } },
+  orange: { name: 'Orange', primary: '#ea580c', hover: '#c2410c', rgb: '234, 88, 12', dark: { primary: '#fb923c', hover: '#fdba74', rgb: '251, 146, 60' } },
+  gold: { name: 'Gold', primary: '#ca8a04', hover: '#a16207', rgb: '202, 138, 4', dark: { primary: '#facc15', hover: '#fde047', rgb: '250, 204, 21' } },
+  rose: { name: 'Rose', primary: '#e11d48', hover: '#be123c', rgb: '225, 29, 72', dark: { primary: '#fb7185', hover: '#fda4af', rgb: '251, 113, 133' } },
 };
 
+const SURFACES = {
+  light: { bgBody: '#f6f7fb', bgSurface: '#ffffff', bgHover: '#f1f5f9', textMain: '#0f172a', textMuted: '#64748b', borderMain: '#e2e8f0', shadow: '0 8px 32px rgba(15,23,42,0.06)' },
+  dark: { bgBody: '#0b1220', bgSurface: '#151e2f', bgHover: '#1f2a3d', textMain: '#f1f5f9', textMuted: '#94a3b8', borderMain: '#283447', shadow: '0 8px 32px rgba(0,0,0,0.45)' },
+};
+
+const LEGACY = { blue: ['light', 'blue'], blueDark: ['dark', 'blue'], gold: ['dark', 'gold'], green: ['light', 'green'], purple: ['dark', 'purple'], cream: ['light', 'orange'], black: ['dark', 'blue'] };
+
 export const ThemeProvider = ({ children }) => {
-  const [themeName, setThemeName] = useState(() => localStorage.getItem('erp_theme') || 'blue');
+  const [mode, setMode] = useState(() => {
+    const saved = localStorage.getItem('erp_mode');
+    if (saved) return saved;
+    const old = localStorage.getItem('erp_theme');
+    return old && LEGACY[old] ? LEGACY[old][0] : 'light';
+  });
+  const [accent, setAccent] = useState(() => {
+    const saved = localStorage.getItem('erp_accent');
+    if (saved && accents[saved]) return saved;
+    const old = localStorage.getItem('erp_theme');
+    return old && LEGACY[old] ? LEGACY[old][1] : 'blue';
+  });
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches || false);
 
   useEffect(() => {
-    localStorage.setItem('erp_theme', themeName);
-    const theme = themes[themeName] || themes.blue;
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!mq) return undefined;
+    const fn = (e) => setSystemDark(e.matches);
+    mq.addEventListener ? mq.addEventListener('change', fn) : mq.addListener(fn);
+    return () => (mq.removeEventListener ? mq.removeEventListener('change', fn) : mq.removeListener(fn));
+  }, []);
+
+  const isDark = mode === 'dark' || (mode === 'system' && systemDark);
+
+  useEffect(() => {
+    localStorage.setItem('erp_mode', mode);
+    localStorage.setItem('erp_accent', accent);
+    const a = accents[accent] || accents.blue;
+    const p = isDark ? a.dark : a;
+    const s = isDark ? SURFACES.dark : SURFACES.light;
     const root = document.documentElement;
-    
-    root.style.setProperty('--theme-primary', theme.primary);
-    root.style.setProperty('--theme-hover', theme.hover);
-    root.style.setProperty('--theme-primary-rgb', theme.rgb);
-    root.style.setProperty('--theme-100', theme.c100);
-    root.style.setProperty('--theme-500', theme.c500);
-    root.style.setProperty('--theme-600', theme.c600);
-    root.style.setProperty('--theme-700', theme.c700);
-    
-    root.style.setProperty('--bg-body', theme.bgBody);
-    root.style.setProperty('--bg-surface', theme.bgSurface);
-    root.style.setProperty('--bg-hover', theme.bgHover);
-    root.style.setProperty('--text-main', theme.textMain);
-    root.style.setProperty('--text-muted', theme.textMuted);
-    root.style.setProperty('--border-main', theme.borderMain);
-    
-    // Update body background globally
-    document.body.style.backgroundColor = theme.bgBody;
-    document.body.style.color = theme.textMain;
-  }, [themeName]);
+    root.setAttribute('data-theme', isDark ? 'dark' : 'light');
+    root.style.colorScheme = isDark ? 'dark' : 'light';
+    const vars = {
+      '--theme-primary': p.primary, '--theme-hover': p.hover, '--theme-primary-rgb': p.rgb,
+      '--theme-100': isDark ? `rgba(${p.rgb}, 0.18)` : `rgba(${a.rgb}, 0.12)`, '--theme-500': p.primary, '--theme-600': p.hover, '--theme-700': a.hover,
+      '--bg-body': s.bgBody, '--bg-surface': s.bgSurface, '--bg-hover': s.bgHover, '--text-main': s.textMain, '--text-muted': s.textMuted,
+      '--border-main': s.borderMain, '--shadow-card': s.shadow,
+      '--btn-bg': isDark ? '#f1f5f9' : '#0f172a', '--btn-text': isDark ? '#0f172a' : '#ffffff',
+    };
+    Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+    document.body.style.backgroundColor = s.bgBody;
+    document.body.style.color = s.textMain;
+  }, [mode, accent, isDark]);
+
+  // Kept for older components that still read themeName/themes.
+  const themes = useMemo(() => Object.fromEntries(Object.entries(accents).map(([k, v]) => [k, { name: v.name, primary: v.primary }])), []);
 
   return (
-    <ThemeContext.Provider value={{ themeName, setThemeName, themes }}>
+    <ThemeContext.Provider value={{ mode, setMode, accent, setAccent, accents, isDark, themeName: accent, setThemeName: setAccent, themes }}>
       {children}
     </ThemeContext.Provider>
   );

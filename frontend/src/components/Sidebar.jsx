@@ -1,16 +1,18 @@
 import React from 'react';
-import { LayoutDashboard, Package, ShoppingCart, Users, Briefcase, LogOut, User, Zap, DollarSign, Shield, Clock, Calendar, Pill, Truck, TrendingDown, Navigation, PieChart, Languages, Bot, FileText, AlertTriangle, Database, Warehouse, ShieldCheck, UserCog, KeyRound, DoorOpen, ClipboardCheck, Settings } from 'lucide-react';
+import { LayoutDashboard, Package, ShoppingCart, Users, Briefcase, LogOut, User, Zap, DollarSign, Shield, Clock, Calendar, Pill, Truck, TrendingDown, Navigation, PieChart, Languages, Bot, FileText, AlertTriangle, Database, Warehouse, ShieldCheck, UserCog, KeyRound, DoorOpen, ClipboardCheck, Settings, Palette } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { useTheme, themes } from '../context/ThemeContext';
+import { useTheme } from '../context/ThemeContext';
+import Appearance from './Appearance';
 import { motion } from 'framer-motion';
 import { erp } from '../api';
 
-const Sidebar = () => {
+const Sidebar = ({ open, onClose }) => {
   const { user, logout, can, canAny, access, warehouseId, setWarehouse } = useAuth();
   const { t, isRTL, toggleLanguage } = useLanguage();
-  const { themeName, setThemeName } = useTheme();
+  const { isDark } = useTheme();
+  const [showAppearance, setShowAppearance] = React.useState(false);
   const role = user?.role || 'admin';
   const [companyName, setCompanyName] = React.useState('Paneling ERP');
 
@@ -76,7 +78,9 @@ const Sidebar = () => {
   }
 
   return (
-    <div style={sidebarStyle}>
+    <>
+    {open && <div className="erp-sidebar-overlay" onClick={onClose} />}
+    <div className={`erp-sidebar ${open ? 'open' : ''} ${isRTL ? 'rtl' : ''}`} style={sidebarStyle}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 32, padding: '0 8px' }}>
         <motion.div whileHover={{ rotate: 360 }} style={{ width: 38, height: 38, borderRadius: 11, background: 'var(--theme-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white' }}>
           <Zap size={18} fill="currentColor" />
@@ -102,10 +106,10 @@ const Sidebar = () => {
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           {filtered.map(item => (
             <li key={item.name}>
-              <NavLink to={item.path} style={({ isActive }) => ({
+              <NavLink to={item.path} onClick={onClose} style={({ isActive }) => ({
                 display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, textDecoration: 'none',
                 fontWeight: 700, fontSize: 14, background: isActive ? 'rgba(var(--theme-primary-rgb),0.08)' : 'transparent',
-                color: isActive ? 'var(--theme-primary)' : '#64748b',
+                color: isActive ? 'var(--theme-primary)' : 'var(--text-muted)',
               })}>
                 {item.icon} {item.name}
               </NavLink>
@@ -114,23 +118,10 @@ const Sidebar = () => {
         </ul>
       </nav>
 
-      <div style={{ borderTop: '1px solid rgba(0,0,0,0.05)', paddingTop: 16, marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 8, padding: '4px 0 12px 0' }}>
-          {Object.entries(themes).map(([key, themeObj]) => (
-            <button
-              key={key}
-              onClick={() => setThemeName(key)}
-              title={`Switch to ${themeObj.name} theme`}
-              style={{
-                width: 24, height: 24, borderRadius: '50%',
-                background: themeObj.primary,
-                border: themeName === key ? '3px solid var(--bg-surface)' : 'none',
-                boxShadow: themeName === key ? `0 0 0 2px ${themeObj.primary}` : '0 2px 5px rgba(0,0,0,0.1)',
-                cursor: 'pointer', transition: 'all 0.2s'
-              }}
-            />
-          ))}
-        </div>
+      <div style={{ borderTop: '1px solid var(--border-main)', paddingTop: 16, marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <button onClick={() => setShowAppearance(true)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, border: 'none', background: 'var(--bg-body)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800 }}>
+          <Palette size={16} color="var(--theme-primary)" /> Appearance · {isDark ? 'Dark' : 'Light'}
+        </button>
         <button onClick={toggleLanguage} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, border: 'none', background: 'var(--bg-body)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800 }}>
           <Languages size={16} color="var(--theme-primary)" /> {isRTL ? 'English' : 'عربي'}
         </button>
@@ -139,6 +130,8 @@ const Sidebar = () => {
         </button>
       </div>
     </div>
+    <Appearance open={showAppearance} onClose={() => setShowAppearance(false)} />
+    </>
   );
 };
 

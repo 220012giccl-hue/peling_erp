@@ -12,7 +12,8 @@
     "test": "jest --runInBand",
     "stock:check": "node scripts/check-stock.js",
     "db:backup": "node scripts/backup-db.js",
-    "seed:demo": "node scripts/seed-demo.js"
+    "seed:demo": "node scripts/seed-demo.js",
+    "seed:spread": "node scripts/spread-demo-dates.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

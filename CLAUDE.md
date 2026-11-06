@@ -31,6 +31,7 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - Owner seeded by migration 002 (`owner@erp.local`, temp password printed once at setup; must change at first login).
 - Sample items (9, `isSample=1`) come from migration 004; `npm run seed:demo` replaces them with full demo data (3 warehouses, 15 users, 43 sizes, transactions; logins at the end of README.md). Real items via the Excel template on the Items screen.
 - Old single-store routes (`/api/sales, inventory, suppliers, returns, customers, public, rides, manager, expenses, reports, settings`) answer 410 unless `LEGACY_PORTAL=1`. Their frontend pages were removed from App.jsx (old URLs redirect). HR pages stay.
+- `npm run seed:spread` moves today's demo documents over the last 30 days (seed:demo runs it at the end).
 - Daily jobs: `npm run db:backup` (mysqldump → backend/backups, keeps 30), `npm run stock:check`; `scripts/windows-schedule.ps1` registers both in Task Scheduler.
 - Sockets: server emits `erp:notify` on approval request/decision and gate pass issue; `NotificationCenter.jsx` listens and refreshes.
 - Branch `feature/multi-warehouse-rbac` merged into `main` on 2026-11-06 (ade6352). Push to GitHub failed: the remote repo belongs to another account (403 for the local git user).
@@ -45,6 +46,8 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - `context/AuthContext.jsx` → `can()`, `canAny()`, `access.warehouses`, `warehouseId`/`setWarehouse` (sidebar switcher). `PrivateRoute perm=`.
 - `pages/erp/*`: Dashboard, Items, Stock, Purchases, Sell (RetailPOS + Wholesale), Invoices, Customers, Transfers, Gate, Cash, Approvals, ErpReports, BusinessSettings, PrintDoc (`/print/:docType/:id?layout=`). Shared: `components/erp/common.jsx` (Table, ItemPicker, ApprovalPrompt…), `LineEditor.jsx`, `SaleScreen.jsx`, `PartyLedger.jsx`. Admin: `pages/Warehouses.jsx`, `RolesPermissions.jsx`, `Users.jsx` + `components/users/*`.
 - HR pages (attendance, leaves, payroll…) are untouched and still use the legacy `users.role`.
+- Theme: `context/ThemeContext.jsx` = mode (light/dark/system) + accent, applied as CSS vars (`--bg-*`, `--text-*`, `--theme-*`, `--btn-bg/--btn-text`); panel in `components/Appearance.jsx` (sidebar button). Use the vars, never fixed colours, in new components.
+- Responsive: `index.css` — sidebar becomes a drawer ≤1024px (`.erp-sidebar.open`, top bar with ☰ in App.jsx), pages use `.erp-page`, inline multi-column grids stack ≤768px (`[style*="grid-template-columns"]` rule), sale screen uses `.sale-grid`.
 
 ## Rules when changing things
 - Read `Multi-Warehouse-Plan.md` status table and update it after finishing a task.

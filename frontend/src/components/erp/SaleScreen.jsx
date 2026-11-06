@@ -121,7 +121,7 @@ const SaleScreen = ({ saleType }) => {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 380px', gap: 18, alignItems: 'start' }}>
+      <div className="sale-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ ...card, padding: 14 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
@@ -178,7 +178,7 @@ const SaleScreen = ({ saleType }) => {
           {error && <Notice type="error">{error}</Notice>}
         </div>
 
-        <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10, position: 'sticky', top: 16 }}>
+        <div className="sale-summary" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Row label="Subtotal" value={money(preview?.totals?.subTotal)} />
           <Row label="Discount" value={`- ${money(preview?.totals?.discountTotal)}`} />
           <Row label="Tax" value={money(preview?.totals?.taxTotal)} />

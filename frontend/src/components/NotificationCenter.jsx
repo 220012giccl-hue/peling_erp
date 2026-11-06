@@ -64,14 +64,14 @@ const NotificationCenter = () => {
   const visible = items.filter(i => !dismissed.includes(i.id));
 
   return (
-    <div style={{ position: 'fixed', top: 24, right: 24, zIndex: 100 }}>
+    <div className="notif-bell" style={{ position: 'fixed', top: 24, right: 24, zIndex: 100 }}>
       <button onClick={() => setOpen(!open)} style={{ width: 48, height: 48, borderRadius: 14, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', boxShadow: '0 4px 12px rgba(0,0,0,0.05)', cursor: 'pointer', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <Bell size={20} color="var(--text-main)" />
         {visible.length > 0 && <span style={{ position: 'absolute', top: 10, right: 10, width: 10, height: 10, borderRadius: '50%', background: '#ef4444', border: '2px solid var(--bg-surface)' }} />}
       </button>
       <AnimatePresence>
         {open && (
-          <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
+          <motion.div className="notif-panel" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }}
             style={{ position: 'absolute', top: 60, right: 0, width: 360, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 20, boxShadow: '0 20px 40px rgba(0,0,0,0.12)', overflow: 'hidden' }}>
             <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-main)', fontWeight: 900, color: 'var(--text-main)', display: 'flex', justifyContent: 'space-between' }}>
               <span>Needs attention</span><span style={{ fontSize: 12, color: 'var(--text-muted)' }}>{visible.length}</span>

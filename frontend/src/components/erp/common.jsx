@@ -51,7 +51,7 @@ export const Tabs = ({ tabs, value, onChange }) => (
   <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 14, padding: 5, width: 'fit-content', border: '1px solid var(--border-main)', marginBottom: 18, flexWrap: 'wrap' }}>
     {tabs.filter(t => t.show !== false).map(t => (
       <button key={t.key} onClick={() => onChange(t.key)} style={{ padding: '9px 16px', borderRadius: 10, border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 13,
-        background: value === t.key ? '#0f172a' : 'transparent', color: value === t.key ? 'white' : '#64748b' }}>{t.label}</button>
+        background: value === t.key ? 'var(--btn-bg, #0f172a)' : 'transparent', color: value === t.key ? 'var(--btn-text, #fff)' : 'var(--text-muted)' }}>{t.label}</button>
     ))}
   </div>
 );

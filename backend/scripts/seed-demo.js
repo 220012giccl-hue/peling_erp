@@ -249,6 +249,9 @@ async function main() {
   const pendingExp = must(await api().get('/api/cash/expenses?status=pending').set(H(accounts, wh.HO)), 'exp');
   for (const e of pendingExp) must(await api().post(`/api/cash/expenses/${e.id}/pay`).set(H(accounts, wh.HO)).send({}), 'pay expense');
 
+  // Spread the documents over the last 30 days so reports look real.
+  await require('./spread-demo-dates')();
+
   const check = must(await api().get('/api/stock/check').set(H(ownerT, 'all')), 'check');
   console.log(`Demo data ready in ${((Date.now() - t0) / 1000).toFixed(1)}s: ${WAREHOUSES.length} warehouses, ${USERS.length + 1} users, ${ITEMS.length} item sizes, ${SUPPLIERS.length} suppliers, ${CUSTOMERS.length} customers.`);
   console.log(`Consistency check: ${check.problems.length ? JSON.stringify(check.problems) : 'all good'}.`);
