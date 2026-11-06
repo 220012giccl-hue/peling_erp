@@ -224,6 +224,12 @@ powershell -ExecutionPolicy Bypass -File scripts\windows-schedule.ps1
 
 Rebuilding after a code update: `git pull`, `npm install` in both folders, `npm run build` in frontend, `npm run migrate` in backend, restart the API.
 
+## Testing
+```
+cd backend && npm test        # 51 API tests on a fresh erp_paneling_test (RBAC, every endpoint, money/stock rules)
+cd ui-tests && npm run reset && npm test   # every screen, button and flow in headless Chrome (see ui-tests/README.md)
+```
+
 ## Demo logins (after `npm run seed:demo`)
 
 Login with email, phone or username. Everyone except the owner/admin sees only their own warehouse.

@@ -17,8 +17,14 @@ const T = {
   date: (allowNull = true) => ({ type: DataTypes.DATE, allowNull }),
   dateOnly: (allowNull = true) => ({ type: DataTypes.DATEONLY, allowNull }),
   enum: (values, dflt) => ({ type: DataTypes.ENUM(...values), allowNull: false, ...(dflt !== undefined ? { defaultValue: dflt } : {}) }),
-  json: () => ({ type: DataTypes.JSON, allowNull: true }),
+  // MariaDB stores JSON as text and hands it back as a string; parse on read so callers always get the value.
+  json: (field) => ({ type: DataTypes.JSON, allowNull: true, get() { return parseJson(this.getDataValue(field)); } }),
 };
+
+function parseJson(v) {
+  if (typeof v !== 'string') return v;
+  try { return JSON.parse(v); } catch { return v; }
+}
 
 function define(name, tableName, attrs, options = {}) {
   return sequelize.define(name, { id: T.id(), ...attrs }, {
@@ -43,4 +49,4 @@ const lineQty = () => ({
   qtyPcs: T.qty(),
 });
 
-module.exports = { T, define, docFields, docIndexes, lineQty, DataTypes, sequelize };
+module.exports = { parseJson, T, define, docFields, docIndexes, lineQty, DataTypes, sequelize };

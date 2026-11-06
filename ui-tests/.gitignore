@@ -1,0 +1,4 @@
+node_modules/
+shots-full/
+full-run.log
+package-lock.json

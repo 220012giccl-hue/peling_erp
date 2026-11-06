@@ -25,7 +25,8 @@ Built on the existing Node/Express/Sequelize/MySQL + React/Vite stack. The user 
 ```
 backend:  cp .env.example .env  (set JWT_SECRET)  → npm run db:setup → npm start   (port 5002)
 frontend: npm run dev   (port 5173, proxies /api → 5002)
-tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests in tests/rbac.test.js + tests/flow.test.js)
+tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 51 tests: tests/rbac, flow, coverage (every endpoint), rules (below-cost, overdue, price dates, report totals, import))
+ui test:  ui-tests/full.js  (headless Chrome, every screen/button/flow for every demo role on its own DB erp_paneling_ui + backend 5012; see ui-tests/README.md)
 check:    cd backend && npm run stock:check   (daily: stock = movements, dues = receipts; exit 1 on problems)
 ```
 - DB: local XAMPP MariaDB 10.4, root/no password, database `erp_paneling`. Migrations: `backend/migrations/001–004` via Umzug (`db/migrator.js`). **Never** use `sequelize.sync({force})`; the old `seed`/`db:init` scripts were removed on purpose.
@@ -55,7 +56,9 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 - Money in paisa, qty in pieces (DECIMAL 14,3); never trust totals from the browser.
 - Sale returns never change `invoices.grandTotal`; use `returnedAmount/refundedAmount/returnedCost`. Reports show sales net of returns (`grandTotal - returnedAmount`).
 - Any new document table: `docNo` from `sequenceService`, `warehouseId`, list filtered by `scopeWhere(req)`.
-- Add a jest test for every new money/stock rule.
+- Add a jest test for every new money/stock rule (backend/tests/*.test.js) and a check in `ui-tests/full.js` for every new button/flow. Run both before saying something is done.
+- MariaDB returns JSON columns as strings: `Setting.value` and `T.json(field)` parse on read; never read a JSON column raw.
+- `ERP-Handbook.md` §12 lists what the tests cover; update it with every new test.
 - Bulk import: `POST /api/catalog/products/import` (create or update by item code; stock only for new sizes), `POST /api/parties/{customers|suppliers}/import` (match by name). UI buttons via `components/erp/xlsx.jsx`.
 
 ## Still open

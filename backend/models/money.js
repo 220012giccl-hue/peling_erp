@@ -49,7 +49,7 @@ const Approval = define('Approval', 'approvals', {
   refType: T.str(30), refId: T.fk(true),
   requestedBy: T.fk(), requestedAt: T.date(false),
   amount: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
-  details: T.json(),
+  details: T.json('details'),
   requiredLimitKey: T.str(60),
   status: T.enum(['pending', 'approved', 'rejected', 'used'], 'pending'),
   decidedBy: T.fk(true), decidedAt: T.date(), comment: T.str(255),

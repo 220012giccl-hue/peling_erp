@@ -206,6 +206,10 @@ const { PartyLedger, CashAccount, CashBook, ExpenseCategory, Approval, PrintPref
 
 const nc = { constraints: false };
 
+// Ledger / cash
+PartyLedger.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
+CashBook.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
+
 // Catalog
 Category.hasMany(Category, { as: 'Children', foreignKey: 'parentId', ...nc });
 Brand.hasMany(Product, { foreignKey: 'brandId', ...nc });

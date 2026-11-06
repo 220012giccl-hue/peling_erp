@@ -1,5 +1,6 @@
 // Business profile (name, NTN/STRN for invoices), settings and print preferences.
 const express = require('express');
+const { Op } = require('sequelize');
 const { BusinessProfile, Setting, PrintPreference } = require('../models');
 const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
@@ -32,7 +33,7 @@ router.put('/profile', permit('settings.manage'), handle(async (req) => {
 
 // Settings: global values merged with the current warehouse's overrides.
 router.get('/settings', handle(async (req) => {
-  const rows = await Setting.findAll({ where: { warehouseId: [null, req.scope.warehouseId].filter(Boolean) } });
+  const rows = await Setting.findAll({ where: { [Op.or]: [{ warehouseId: null }, ...(req.scope.warehouseId ? [{ warehouseId: req.scope.warehouseId }] : [])] } });
   const out = { ...SETTING_DEFAULTS };
   rows.filter(r => !r.warehouseId).forEach(r => { out[r.key] = r.value; });
   rows.filter(r => r.warehouseId).forEach(r => { out[r.key] = r.value; });
