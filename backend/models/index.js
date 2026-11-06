@@ -25,12 +25,48 @@ const Return = require('./Return');
 const ReturnItem = require('./ReturnItem');
 
 const Supplier = require('./Supplier');
-const PurchaseOrder = require('./PurchaseOrder');
 const AuditLog = require('./AuditLog');
 const LoyaltyTransaction = require('./LoyaltyTransaction');
-const POItem = require('./POItem');
 const SalaryAdvance = require('./SalaryAdvance');
 const DocumentVault = require('./DocumentVault');
+
+// Multi-warehouse & RBAC
+const Warehouse = require('./Warehouse');
+const Role = require('./Role');
+const Permission = require('./Permission');
+const RolePermission = require('./RolePermission');
+const RoleLimit = require('./RoleLimit');
+const UserWarehouseRole = require('./UserWarehouseRole');
+const UserPermissionOverride = require('./UserPermissionOverride');
+const UserSession = require('./UserSession');
+const Setting = require('./Setting');
+const DocSequence = require('./DocSequence');
+const BusinessProfile = require('./BusinessProfile');
+
+Role.belongsToMany(Permission, { through: RolePermission, foreignKey: 'roleId', otherKey: 'permissionId' });
+Permission.belongsToMany(Role, { through: RolePermission, foreignKey: 'permissionId', otherKey: 'roleId' });
+Role.hasMany(RoleLimit, { foreignKey: 'roleId', onDelete: 'CASCADE' });
+RoleLimit.belongsTo(Role, { foreignKey: 'roleId' });
+RoleLimit.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+
+User.hasMany(UserWarehouseRole, { as: 'WarehouseRoles', foreignKey: 'userId', onDelete: 'CASCADE' });
+UserWarehouseRole.belongsTo(User, { foreignKey: 'userId' });
+UserWarehouseRole.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+UserWarehouseRole.belongsTo(Role, { foreignKey: 'roleId' });
+Role.hasMany(UserWarehouseRole, { foreignKey: 'roleId' });
+
+User.hasMany(UserPermissionOverride, { as: 'Overrides', foreignKey: 'userId', onDelete: 'CASCADE' });
+UserPermissionOverride.belongsTo(Permission, { foreignKey: 'permissionId' });
+UserPermissionOverride.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+
+User.hasMany(UserSession, { foreignKey: 'userId', onDelete: 'CASCADE' });
+UserSession.belongsTo(User, { foreignKey: 'userId' });
+
+Warehouse.belongsTo(User, { as: 'Head', foreignKey: 'headUserId', constraints: false });
+User.belongsTo(Warehouse, { as: 'DefaultWarehouse', foreignKey: 'defaultWarehouseId', constraints: false });
+Warehouse.hasMany(DocSequence, { foreignKey: 'warehouseId' });
+DocSequence.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+Warehouse.hasMany(Setting, { foreignKey: 'warehouseId' });
 
 // Inventory Associations
 Category.hasMany(Product, { foreignKey: 'categoryId' });
@@ -130,9 +166,6 @@ User.hasMany(Expense, { foreignKey: 'userId' });
 Expense.belongsTo(User, { foreignKey: 'userId' });
 
 
-// Supplier Associations (Day 12)
-Supplier.hasMany(PurchaseOrder, { foreignKey: 'supplierId' });
-PurchaseOrder.belongsTo(Supplier, { foreignKey: 'supplierId' });
 
 // AuditLog Associations
 User.hasMany(AuditLog, { foreignKey: 'userId' });
@@ -144,17 +177,127 @@ LoyaltyTransaction.belongsTo(Customer, { foreignKey: 'customerId' });
 Sale.hasMany(LoyaltyTransaction, { foreignKey: 'saleId' });
 LoyaltyTransaction.belongsTo(Sale, { foreignKey: 'saleId' });
 
-// POItem Associations
-PurchaseOrder.hasMany(POItem, { as: 'Items', foreignKey: 'purchaseOrderId', onDelete: 'CASCADE' });
-POItem.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId' });
-Product.hasMany(POItem, { foreignKey: 'productId' });
-POItem.belongsTo(Product, { foreignKey: 'productId' });
 
 // SalaryAdvance & DocumentVault Associations
 Employee.hasMany(SalaryAdvance, { foreignKey: 'employeeId' });
 SalaryAdvance.belongsTo(Employee, { foreignKey: 'employeeId' });
 Employee.hasMany(DocumentVault, { foreignKey: 'employeeId' });
 DocumentVault.belongsTo(Employee, { foreignKey: 'employeeId' });
+
+// ---------------- Catalog, stock, purchase, sales, movement, money ----------------
+const catalog = require('./catalog');
+const stock = require('./stock');
+const purchase = require('./purchase');
+const sales = require('./sales');
+const movement = require('./movement');
+const money = require('./money');
+const { Unit, TaxRate, Brand, ProductVariant, VariantUnit, VariantPrice } = catalog;
+const { WarehouseStock, StockMovement, StockAdjustment, StockAdjustmentItem, StockCount, StockCountItem } = stock;
+const {
+  PurchaseOrder, PurchaseOrderItem, GoodsReceipt, GoodsReceiptItem, PurchaseBill, PurchaseBillItem,
+  PurchaseReturn, PurchaseReturnItem, SupplierPayment, SupplierPaymentAllocation,
+} = purchase;
+const {
+  Quotation, QuotationItem, SaleOrder, SaleOrderItem, Invoice, InvoiceItem,
+  CustomerReceipt, ReceiptAllocation, SaleReturn, SaleReturnItem, CounterSession,
+} = sales;
+const { StockTransfer, StockTransferItem, GatePass, GatePassItem } = movement;
+const { PartyLedger, CashAccount, CashBook, ExpenseCategory, Approval, PrintPreference } = money;
+
+const nc = { constraints: false };
+
+// Catalog
+Category.hasMany(Category, { as: 'Children', foreignKey: 'parentId', ...nc });
+Brand.hasMany(Product, { foreignKey: 'brandId', ...nc });
+Product.belongsTo(Brand, { foreignKey: 'brandId', ...nc });
+Product.belongsTo(Unit, { as: 'BaseUnit', foreignKey: 'baseUnitId', ...nc });
+Product.belongsTo(TaxRate, { foreignKey: 'taxRateId', ...nc });
+Product.hasMany(ProductVariant, { as: 'Variants', foreignKey: 'productId' });
+ProductVariant.belongsTo(Product, { foreignKey: 'productId' });
+ProductVariant.hasMany(VariantUnit, { as: 'Units', foreignKey: 'variantId', onDelete: 'CASCADE' });
+VariantUnit.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+VariantUnit.belongsTo(Unit, { foreignKey: 'unitId' });
+ProductVariant.hasMany(VariantPrice, { as: 'Prices', foreignKey: 'variantId', onDelete: 'CASCADE' });
+VariantPrice.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+VariantPrice.belongsTo(Unit, { foreignKey: 'unitId' });
+VariantPrice.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
+
+// Stock
+ProductVariant.hasMany(WarehouseStock, { as: 'Stocks', foreignKey: 'variantId' });
+WarehouseStock.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+WarehouseStock.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+StockMovement.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+StockMovement.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+StockMovement.belongsTo(User, { foreignKey: 'userId', ...nc });
+StockAdjustment.hasMany(StockAdjustmentItem, { as: 'Items', foreignKey: 'adjustmentId', onDelete: 'CASCADE' });
+StockAdjustment.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+StockAdjustmentItem.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+StockAdjustmentItem.belongsTo(Unit, { foreignKey: 'unitId', ...nc });
+StockCount.hasMany(StockCountItem, { as: 'Items', foreignKey: 'countId', onDelete: 'CASCADE' });
+StockCount.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+StockCountItem.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+
+// Document helpers
+const item = (Header, Line, fk) => {
+  Header.hasMany(Line, { as: 'Items', foreignKey: fk, onDelete: 'CASCADE' });
+  Line.belongsTo(Header, { foreignKey: fk });
+  if (Line.rawAttributes.variantId) Line.belongsTo(ProductVariant, { foreignKey: 'variantId' });
+  if (Line.rawAttributes.unitId) Line.belongsTo(Unit, { foreignKey: 'unitId', ...nc });
+};
+const header = (Model, party) => {
+  Model.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+  Model.belongsTo(User, { as: 'Creator', foreignKey: 'createdBy', ...nc });
+  if (party) Model.belongsTo(party, { foreignKey: party === Supplier ? 'supplierId' : 'customerId' });
+};
+
+// Purchase
+item(PurchaseOrder, PurchaseOrderItem, 'purchaseOrderId');
+item(GoodsReceipt, GoodsReceiptItem, 'goodsReceiptId');
+item(PurchaseBill, PurchaseBillItem, 'purchaseBillId');
+item(PurchaseReturn, PurchaseReturnItem, 'purchaseReturnId');
+[PurchaseOrder, GoodsReceipt, PurchaseBill, PurchaseReturn, SupplierPayment].forEach(m => header(m, Supplier));
+PurchaseOrder.belongsTo(Warehouse, { as: 'DeliveryWarehouse', foreignKey: 'deliveryWarehouseId', ...nc });
+GoodsReceipt.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', ...nc });
+SupplierPayment.hasMany(SupplierPaymentAllocation, { as: 'Allocations', foreignKey: 'supplierPaymentId', onDelete: 'CASCADE' });
+SupplierPaymentAllocation.belongsTo(PurchaseBill, { foreignKey: 'purchaseBillId' });
+SupplierPayment.belongsTo(CashAccount, { foreignKey: 'cashAccountId', ...nc });
+
+// Sales
+item(Quotation, QuotationItem, 'quotationId');
+item(SaleOrder, SaleOrderItem, 'saleOrderId');
+item(Invoice, InvoiceItem, 'invoiceId');
+item(SaleReturn, SaleReturnItem, 'saleReturnId');
+[Quotation, SaleOrder, Invoice, CustomerReceipt, SaleReturn].forEach(m => header(m, Customer));
+Invoice.belongsTo(User, { as: 'Salesman', foreignKey: 'salesmanUserId', ...nc });
+SaleReturn.belongsTo(Invoice, { foreignKey: 'invoiceId', ...nc });
+CustomerReceipt.hasMany(ReceiptAllocation, { as: 'Allocations', foreignKey: 'receiptId', onDelete: 'CASCADE' });
+ReceiptAllocation.belongsTo(Invoice, { foreignKey: 'invoiceId' });
+ReceiptAllocation.belongsTo(CustomerReceipt, { foreignKey: 'receiptId' });
+Invoice.hasMany(ReceiptAllocation, { as: 'Allocations', foreignKey: 'invoiceId' });
+CustomerReceipt.belongsTo(CashAccount, { foreignKey: 'cashAccountId', ...nc });
+CounterSession.belongsTo(User, { foreignKey: 'userId', ...nc });
+CounterSession.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+
+// Movement
+item(StockTransfer, StockTransferItem, 'transferId');
+StockTransfer.belongsTo(Warehouse, { as: 'FromWarehouse', foreignKey: 'warehouseId' });
+StockTransfer.belongsTo(Warehouse, { as: 'ToWarehouse', foreignKey: 'toWarehouseId' });
+StockTransfer.belongsTo(User, { as: 'Creator', foreignKey: 'createdBy', ...nc });
+item(GatePass, GatePassItem, 'gatePassId');
+GatePass.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+GatePass.belongsTo(User, { as: 'Issuer', foreignKey: 'issuedBy', ...nc });
+GatePass.belongsTo(User, { as: 'Verifier', foreignKey: 'verifiedBy', ...nc });
+
+// Money
+CashAccount.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
+CashBook.belongsTo(CashAccount, { foreignKey: 'cashAccountId' });
+CashBook.belongsTo(User, { foreignKey: 'userId', ...nc });
+Expense.belongsTo(ExpenseCategory, { foreignKey: 'categoryId', ...nc });
+Expense.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
+Expense.belongsTo(CashAccount, { foreignKey: 'cashAccountId', ...nc });
+Approval.belongsTo(User, { as: 'Requester', foreignKey: 'requestedBy', ...nc });
+Approval.belongsTo(User, { as: 'Decider', foreignKey: 'decidedBy', ...nc });
+Approval.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
 
 // Global Hook to convert empty strings to NULL
 sequelize.addHook('beforeValidate', (instance) => {
@@ -195,10 +338,25 @@ module.exports = {
   ReturnItem,
 
   Supplier,
-  PurchaseOrder,
   AuditLog,
   LoyaltyTransaction,
-  POItem,
   SalaryAdvance,
-  DocumentVault
+  DocumentVault,
+  Warehouse,
+  Role,
+  Permission,
+  RolePermission,
+  RoleLimit,
+  UserWarehouseRole,
+  UserPermissionOverride,
+  UserSession,
+  Setting,
+  DocSequence,
+  BusinessProfile,
+  ...catalog,
+  ...stock,
+  ...purchase,
+  ...sales,
+  ...movement,
+  ...money,
 };

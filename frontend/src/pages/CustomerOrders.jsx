@@ -5,6 +5,7 @@ import { Search, ShoppingBag, ArrowLeft, RefreshCcw, PackageX, LogIn } from 'luc
 const CustomerOrders = () => {
   const [customer, setCustomer] = useState(null);
   const [emailInput, setEmailInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [orders, setOrders] = useState([]);
   const [returns, setReturns] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -35,10 +36,10 @@ const CustomerOrders = () => {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:5002/api/auth/customer-login', {
+      const res = await fetch('/api/auth/customer-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailInput })
+        body: JSON.stringify({ email: emailInput, password: passwordInput })
       });
       if (res.ok) {
         const data = await res.json();
@@ -229,10 +230,10 @@ const CustomerOrders = () => {
     e.preventDefault();
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:5002/api/auth/customer-register', {
+      const res = await fetch('/api/auth/customer-register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailInput, name: nameInput, phone: phoneInput })
+        body: JSON.stringify({ email: emailInput, name: nameInput, phone: phoneInput, password: passwordInput })
       });
       if (res.ok) {
         const data = await res.json();
@@ -286,6 +287,15 @@ const CustomerOrders = () => {
               value={emailInput}
               onChange={e => setEmailInput(e.target.value)}
               required
+              style={{ width: '100%', padding: '14px 16px', borderRadius: 12, border: '1px solid var(--border-main)', marginBottom: 16, outline: 'none', fontSize: 16 }}
+            />
+            <input
+              type="password"
+              placeholder={isRegistering ? 'Choose a password (8+ letters and numbers)' : 'Password'}
+              value={passwordInput}
+              onChange={e => setPasswordInput(e.target.value)}
+              required
+              autoComplete={isRegistering ? 'new-password' : 'current-password'}
               style={{ width: '100%', padding: '14px 16px', borderRadius: 12, border: '1px solid var(--border-main)', marginBottom: 16, outline: 'none', fontSize: 16 }}
             />
             <button type="submit" disabled={loading} style={{ width: '100%', padding: 14, background: '#4f46e5', color: 'white', borderRadius: 12, border: 'none', fontWeight: 800, fontSize: 16, cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8 }}>

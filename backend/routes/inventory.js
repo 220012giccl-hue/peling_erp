@@ -1,5 +1,5 @@
 const express = require('express');
-const { Product, ProductVariation, Category, StockLog, sequelize, PurchaseOrder, POItem, Supplier, User } = require('../models');
+const { Product, ProductVariation, Category, StockLog, sequelize, Supplier, User } = require('../models');
 const { auth, roleCheck } = require('../middleware/auth');
 const audit = require('../middleware/audit');
 const router = express.Router();
@@ -7,7 +7,7 @@ const router = express.Router();
 // Public endpoints
 router.get('/public/products', async (req, res) => {
   try {
-    const products = await Product.findAll({ include: [Category] });
+    const products = await Product.findAll({ attributes: { exclude: ['costPrice'] }, include: [Category] });
     res.json(products);
   } catch (err) {
     res.status(500).json({ message: err.message });
@@ -344,69 +344,11 @@ router.get('/predictive', auth, async (req, res) => {
 });
 
 // Auto-generate Purchase Orders based on predictive suggestions
-router.post('/auto-po', auth, roleCheck(['admin', 'inventory', 'manager']), audit('inventory'), async (req, res) => {
-  const transaction = await sequelize.transaction();
-  try {
-    const products = await Product.findAll({ transaction });
-    const suggestions = products.map(p => {
-      const dailySalesRate = p.stock < 15 ? 2.5 : 1.2;
-      const daysLeft = Math.ceil(p.stock / dailySalesRate);
-      const orderNeeded = daysLeft <= 4;
-      return { product: p, dailySalesRate, daysLeft, orderNeeded, suggestedQty: orderNeeded ? 50 : 0 };
-    }).filter(s => s.orderNeeded);
-
-    if (suggestions.length === 0) {
-      await transaction.rollback();
-      return res.status(200).json({ message: 'No items require ordering' });
-    }
-
-    // Group suggestions by supplier — attempt to match supplier by product.storeType -> supplier.category
-    const suppliers = await Supplier.findAll({ transaction });
-    const bySupplier = {};
-
-    for (const s of suggestions) {
-      const prod = s.product;
-      let chosen = suppliers.find(sp => sp.category && prod.storeType && sp.category.toLowerCase() === prod.storeType.toLowerCase());
-      if (!chosen) chosen = suppliers[0]; // fallback to first supplier
-      if (!chosen) throw new Error('No suppliers found to assign Purchase Orders');
-
-      if (!bySupplier[chosen.id]) bySupplier[chosen.id] = { supplier: chosen, items: [] };
-      bySupplier[chosen.id].items.push({ product: prod, qty: s.suggestedQty, unitCost: parseFloat(prod.costPrice || 0) });
-    }
-
-    const createdOrders = [];
-    for (const supId of Object.keys(bySupplier)) {
-      const group = bySupplier[supId];
-      const totalAmount = group.items.reduce((sum, it) => sum + (it.qty * it.unitCost), 0);
-
-      const order = await PurchaseOrder.create({
-        supplierId: group.supplier.id,
-        totalAmount: totalAmount.toFixed(2),
-        notes: 'Auto-generated PO from predictive restock',
-        status: 'pending'
-      }, { transaction });
-
-      for (const it of group.items) {
-        await POItem.create({
-          purchaseOrderId: order.id,
-          productId: it.product.id,
-          quantity: it.qty,
-          unitCost: it.unitCost
-        }, { transaction });
-      }
-
-      createdOrders.push(order);
-    }
-
-    await transaction.commit();
-    res.status(201).json({ message: 'Purchase Orders created', orders: createdOrders });
-  } catch (err) {
-    await transaction.rollback();
-    res.status(500).json({ message: err.message });
-  }
+// Replaced by /api/purchase/reorder-suggestions.
+router.post('/auto-po', auth, (req, res) => {
+  res.status(410).json({ message: 'Replaced by /api/purchase (multi-warehouse purchase module)' });
 });
 
-// Get Auto-discount expiring list
 router.get('/auto-discount', auth, async (req, res) => {
   try {
     const { Op } = require('sequelize');

@@ -1,0 +1,54 @@
+# Paneling ERP — project notes (read first)
+
+Multi-warehouse ERP for the owner's **PVC wall paneling + hardware** business (wholesale + retail).
+Built on the existing Node/Express/Sequelize/MySQL + React/Vite stack. The user communicates in Roman Urdu.
+
+## Documents (in the parent folder `Desktop/erp system/`)
+| File | What |
+|---|---|
+| `Multi-Warehouse-Plan.md` | **The final plan.** Owner decisions D1–D15, every scenario, phases, implementation status table |
+| `Database-Schema.md` | Every table/column, permission catalogue, role ranks, Warehouse Head rules (§3.6) |
+| `Comparison.md` | Old ERP vs the *Billing SaaS Complete Build Guide.docx* (a separate Vyapar-like SaaS idea, not being built) |
+
+## Owner decisions that shape the code
+- Items = PVC panels in fixed sizes (L × W) + hardware. Each **size is a variant**; stock kept in **pieces**, a **box = N pieces** (per size). Sold by box (wholesale) or piece (retail).
+- One product list for all warehouses. **Common prices** + a branch may set its own (`price.branchEdit`); no quantity slabs.
+- **Credit sale: stock goes down at once, revenue counts only when the receipt is posted** (D14). Dashboard shows Revenue received / Sales booked / Credit outstanding.
+- Gate pass required for retail (auto with the bill, QR on slip), wholesale dispatch, transfers; purchase returns too.
+- Freight/labour on purchases → separate **expense**, never item cost. Stock valued at **average cost per warehouse**.
+- Each branch keeps its **own cash/bank**. Simple sales tax % per item. Print: thermal80 / A5 / A4.
+- Discounts/credit/PO amounts have **role limits**; above the limit an **approval** is created (409 `NEEDS_APPROVAL` → manager approves → user resubmits with `approvals.{discount|belowCost|credit}`).
+- Admin edits roles, rights and limits from the UI. Each warehouse has a **Head** (`warehouses.headUserId`, role `wh_manager`) who manages only staff of lower rank in their own warehouse.
+
+## Setup / run
+```
+backend:  cp .env.example .env  (set JWT_SECRET)  → npm run db:setup → npm start   (port 5002)
+frontend: npm run dev   (port 5173, proxies /api → 5002)
+tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests in tests/rbac.test.js + tests/flow.test.js)
+```
+- DB: local XAMPP MariaDB 10.4, root/no password, database `erp_paneling`. Migrations: `backend/migrations/001–004` via Umzug (`db/migrator.js`). **Never** use `sequelize.sync({force})`; the old `seed`/`db:init` scripts were removed on purpose.
+- Owner seeded by migration 002 (`owner@erp.local`, temp password printed once at setup; must change at first login).
+- Sample items (9, `isSample=1`) come from migration 004; remove with `node scripts/remove-samples.js` before go-live. Real items via the Excel template on the Items screen.
+- Branch: `feature/multi-warehouse-rbac` (work so far was **not committed** as of 2026-11-06).
+
+## Code map (backend)
+- `rbac/catalog.js` permission catalogue + default roles/limits · `services/permissionService.js` effective rights, `canManageUser`, `canAssignRole` · `middleware/auth.js` (sessions, must-change-password), `warehouseScope.js` (header `X-Warehouse-Id`, `all` for owner/admin), `permit.js`
+- `services/stockService.js` — **only** place stock changes (row lock + `stock_movements`) · `pricingService.js` branch→common→derived→retail fallback · `salesService.js` invoices/receipts/credit check · `ledgerService.js` party balances · `cashService.js` · `approvalService.js` · `sequenceService.js` doc numbers `CODE-TYPE-000001` · `gatePassService.js`
+- Routes: `catalog, stock, parties, purchase, selling, transfers, gatepasses, cash, approvals, business, analytics, warehouses, roles, users, auth`. Legacy routes (`sales, inventory, suppliers, returns…`) stay for the old customer portal/HR only; old PO endpoints answer 410.
+- `utils/money.js` paisa-safe math · `utils/docMath.js` line totals · `utils/http.js` `handle/tx/protect` (strips cost/profit fields without `cost.view`/`profit.view`).
+
+## Code map (frontend)
+- `context/AuthContext.jsx` → `can()`, `canAny()`, `access.warehouses`, `warehouseId`/`setWarehouse` (sidebar switcher). `PrivateRoute perm=`.
+- `pages/erp/*`: Dashboard, Items, Stock, Purchases, Sell (RetailPOS + Wholesale), Invoices, Customers, Transfers, Gate, Cash, Approvals, ErpReports, BusinessSettings, PrintDoc (`/print/:docType/:id?layout=`). Shared: `components/erp/common.jsx` (Table, ItemPicker, ApprovalPrompt…), `LineEditor.jsx`, `SaleScreen.jsx`, `PartyLedger.jsx`. Admin: `pages/Warehouses.jsx`, `RolesPermissions.jsx`, `Users.jsx` + `components/users/*`.
+- HR pages (attendance, leaves, payroll…) are untouched and still use the legacy `users.role`.
+
+## Rules when changing things
+- Read `Multi-Warehouse-Plan.md` status table and update it after finishing a task.
+- Money in paisa, qty in pieces (DECIMAL 14,3); never trust totals from the browser.
+- Any new document table: `docNo` from `sequenceService`, `warehouseId`, list filtered by `scopeWhere(req)`.
+- Add a jest test for every new money/stock rule.
+
+## Still open
+- UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.
+- Old customer portal (`CustomerOrders.jsx`) still writes to legacy `sales`; move to `invoices` later.
+- Commit the branch.

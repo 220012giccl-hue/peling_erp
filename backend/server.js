@@ -7,6 +7,12 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
+for (const envVar of requiredEnvVars) {
+  if (!process.env[envVar]) {
+    console.error(`[FATAL] Missing required environment variable: ${envVar}`);
+    process.exit(1);
+  }
+}
 const { sequelize } = require('./models');
 
 const app = express();
@@ -71,10 +77,11 @@ app.use((req, res, next) => {
 // Rate Limiting (Brute force protection)
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per window
+  max: 30, // Limit each IP to 30 login attempts per window
   message: { message: 'Too many login attempts from this IP, please try again after 15 minutes.' }
 });
 app.use('/api/auth/login', loginLimiter);
+app.use('/api/auth/customer-login', loginLimiter);
 
 // Routes
 app.use('/api/public', require('./routes/public'));
@@ -85,6 +92,19 @@ app.use('/api/auth', require('./routes/auth'));
 app.use('/api/inventory', require('./routes/inventory'));
 app.use('/api/hr', require('./routes/hr'));
 app.use('/api/users', require('./routes/users'));
+app.use('/api/warehouses', require('./routes/warehouses'));
+app.use('/api/roles', require('./routes/roles'));
+app.use('/api/catalog', require('./routes/catalog'));
+app.use('/api/stock', require('./routes/stock'));
+app.use('/api/parties', require('./routes/parties'));
+app.use('/api/purchase', require('./routes/purchase'));
+app.use('/api/selling', require('./routes/selling'));
+app.use('/api/transfers', require('./routes/transfers'));
+app.use('/api/gate-passes', require('./routes/gatepasses'));
+app.use('/api/cash', require('./routes/cash'));
+app.use('/api/approvals', require('./routes/approvals'));
+app.use('/api/business', require('./routes/business'));
+app.use('/api/analytics', require('./routes/analytics'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/shifts', require('./routes/shifts'));
 app.use('/api/manager', require('./routes/manager'));
@@ -114,7 +134,7 @@ app.get('/api/health', (req, res) => {
 
 // Basic route
 app.get('/', (req, res) => {
-  res.send('ERP Ride-Sharing API is running...');
+  res.send('ERP API is running...');
 });
 
 // Socket.IO logic
@@ -128,53 +148,29 @@ io.on('connection', (socket) => {
 
 const PORT = process.env.PORT || 5002;
 
-// Startup Validation
-for (const envVar of requiredEnvVars) {
-  if (!process.env[envVar]) {
-    console.error(`[FATAL] Missing required environment variable: ${envVar}`);
-    process.exit(1);
-  }
+
+// Start server (skipped when required by tests)
+function start() {
+  return sequelize
+    .authenticate()
+    .then(() => {
+      console.log('Database connection verified.');
+      return sequelize.getQueryInterface().showAllTables().then(tables => {
+        const requiredTables = ['users', 'roles', 'permissions', 'warehouses'];
+        const missing = requiredTables.filter(t => !tables.includes(t));
+        if (missing.length > 0) {
+          console.error(`[FATAL] Missing required database tables: ${missing.join(', ')}. Please run 'npm run db:setup'`);
+          process.exit(1);
+        }
+        server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+      });
+    })
+    .catch(err => {
+      console.error('[FATAL] Unable to connect to the database:', err.message);
+      process.exit(1);
+    });
 }
 
-// Sync Database and Start Server
-const isProduction = process.env.NODE_ENV === 'production';
-sequelize
-  .authenticate()
-  .then(() => {
-    console.log('Database connection verified.');
-    // Validate required tables exist
-    return sequelize.getQueryInterface().showAllTables().then(async tables => {
-      // Temporary auto-patch for new columns
-      try {
-        const [results] = await sequelize.query("SHOW COLUMNS FROM `sales` LIKE 'orderStatus'");
-        if (results.length === 0) {
-          console.log('Auto-patching: Adding orderStatus to sales...');
-          await sequelize.query("ALTER TABLE `sales` ADD COLUMN `orderStatus` ENUM('Pending', 'Confirmed', 'Processing', 'Shipped', 'Delivered', 'Return Requested', 'Return Approved', 'Return Rejected', 'Returned', 'Refunded', 'Cancelled') DEFAULT 'Pending'");
-        }
-        const [ri] = await sequelize.query("SHOW COLUMNS FROM `return_items` LIKE 'inventoryUpdated'");
-        if (ri.length === 0) {
-          await sequelize.query("ALTER TABLE `return_items` ADD COLUMN `inventoryUpdated` TINYINT(1) DEFAULT 0");
-        }
-        const [r1] = await sequelize.query("SHOW COLUMNS FROM `returns` LIKE 'returnNumber'");
-        if (r1.length === 0) {
-           await sequelize.query("ALTER TABLE `returns` ADD COLUMN `returnNumber` VARCHAR(255) NULL");
-           await sequelize.query("ALTER TABLE `returns` ADD COLUMN `adminNote` TEXT NULL");
-           await sequelize.query("ALTER TABLE `returns` ADD COLUMN `rejectionReason` TEXT NULL");
-        }
-      } catch (e) {
-         console.log('Auto-patch failed, ignoring...', e.message);
-      }
+if (require.main === module) start();
 
-      const requiredTables = ['users', 'employees', 'departments'];
-      const missing = requiredTables.filter(t => !tables.includes(t));
-      if (missing.length > 0) {
-        console.error(`[FATAL] Missing required database tables: ${missing.join(', ')}. Please run 'npm run db:init'`);
-        process.exit(1);
-      }
-      server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
-    });
-  })
-  .catch(err => {
-    console.error('[FATAL] Unable to connect to the database:', err.message);
-    process.exit(1);
-  });
+module.exports = { app, server };
