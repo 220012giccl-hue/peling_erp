@@ -124,6 +124,21 @@ app.use('/api/suppliers', legacy('suppliers'));
 app.use('/api/rides', legacy('rides'));
 app.use('/api/reports', legacy('reports'));
 
+// Production on one PC/server: serve the built frontend (frontend/dist) from the API,
+// so branches only need http://<server-ip>:PORT. Set SERVE_FRONTEND=1 and run `npm run build` in frontend.
+if (process.env.SERVE_FRONTEND === '1') {
+  const path = require('path');
+  const fs = require('fs');
+  const dist = path.join(__dirname, '..', 'frontend', 'dist');
+  if (fs.existsSync(path.join(dist, 'index.html'))) {
+    app.use(express.static(dist, { maxAge: '1h', index: false }));
+    app.get(/^(?!\/api|\/socket\.io).*/, (req, res) => res.sendFile(path.join(dist, 'index.html')));
+    console.log('Serving frontend from', dist);
+  } else {
+    console.warn('SERVE_FRONTEND=1 but frontend/dist not found. Run `npm run build` in frontend.');
+  }
+}
+
 // Health Check Endpoint
 app.get('/api/health', (req, res) => {
   res.json({

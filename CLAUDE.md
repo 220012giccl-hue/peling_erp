@@ -56,6 +56,6 @@ check:    cd backend && npm run stock:check   (daily: stock = movements, dues = 
 ## Still open
 - UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.
 - Old customer portal is switched off (LEGACY_PORTAL). A new online-order flow on `invoices` is future work.
-- Deployment to a server reachable by the branches (HTTPS, process manager) is not done; dev runs on localhost.
+- Deployment: `SERVE_FRONTEND=1` makes the API serve `frontend/dist`; README has the server/LAN steps (pm2, firewall, Caddy for HTTPS). Not yet installed on a real server.
 - `vite.config.js` reads `API_PORT` (default 5002) so a second backend can be tested on another port.
 - Merge to `main` / push when the owner is ready.

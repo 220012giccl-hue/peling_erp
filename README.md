@@ -201,7 +201,28 @@ cd ../frontend && npm install && npm run dev           # UI on http://localhost:
 ```
 
 Daily jobs: `npm run db:backup` (backend/backups, keeps 30) and `npm run stock:check` (stock = movements,
-dues = receipts). Register both as Windows scheduled tasks once with `powershell -File scripts\windows-schedule.ps1`.
+dues = receipts). Register both as Windows scheduled tasks once (run as the Windows user that runs the ERP):
+
+```
+cd backend
+powershell -ExecutionPolicy Bypass -File scripts\windows-schedule.ps1
+```
+
+## Run for all branches (one PC or server on the network)
+
+1. On the server PC: install MySQL/MariaDB, Node 18+, copy this folder, run `npm install` in `backend` and `frontend`.
+2. `backend/.env`: set `DB_*`, a long random `JWT_SECRET`, `PORT=5002`, `SERVE_FRONTEND=1`,
+   `CORS_ORIGIN=http://<server-ip>:5002` (add `https://<domain>` if you put HTTPS in front), `NODE_ENV=production`.
+3. Build the UI once: `cd frontend && npm run build` (creates `frontend/dist`; the API serves it).
+4. `cd backend && npm run db:setup` (first time) then `npm start`. Open `http://<server-ip>:5002` from any branch PC
+   on the same network/VPN. Allow port 5002 in Windows Firewall (inbound TCP).
+5. Keep it running after reboots: `npm install -g pm2` then `pm2 start server.js --name erp && pm2 save`
+   (and `pm2-startup`/NSSM to run as a service), or a scheduled task "At startup" that runs `npm start` in `backend`.
+6. For HTTPS (recommended when branches connect over the internet): put Caddy or Nginx in front of port 5002
+   (`reverse_proxy localhost:5002`) and set `CORS_ORIGIN` to the https address.
+7. Schedule `windows-schedule.ps1` on the server too (daily backup + stock check), and copy `backend/backups` off the server regularly.
+
+Rebuilding after a code update: `git pull`, `npm install` in both folders, `npm run build` in frontend, `npm run migrate` in backend, restart the API.
 
 ## Demo logins (after `npm run seed:demo`)
 
