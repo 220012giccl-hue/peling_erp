@@ -29,7 +29,7 @@ tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests i
 - DB: local XAMPP MariaDB 10.4, root/no password, database `erp_paneling`. Migrations: `backend/migrations/001–004` via Umzug (`db/migrator.js`). **Never** use `sequelize.sync({force})`; the old `seed`/`db:init` scripts were removed on purpose.
 - Owner seeded by migration 002 (`owner@erp.local`, temp password printed once at setup; must change at first login).
 - Sample items (9, `isSample=1`) come from migration 004; remove with `node scripts/remove-samples.js` before go-live. Real items via the Excel template on the Items screen.
-- Branch: `feature/multi-warehouse-rbac` (work so far was **not committed** as of 2026-11-06).
+- Branch: `feature/multi-warehouse-rbac` — committed 2026-11-06 (538eba7). Not merged to `main`, not pushed.
 
 ## Code map (backend)
 - `rbac/catalog.js` permission catalogue + default roles/limits · `services/permissionService.js` effective rights, `canManageUser`, `canAssignRole` · `middleware/auth.js` (sessions, must-change-password), `warehouseScope.js` (header `X-Warehouse-Id`, `all` for owner/admin), `permit.js`
@@ -51,4 +51,4 @@ tests:    cd backend && npm test   (drops+rebuilds erp_paneling_test; 30 tests i
 ## Still open
 - UAT with the owner's real items/prices; real warehouse names/codes; Head + staff accounts.
 - Old customer portal (`CustomerOrders.jsx`) still writes to legacy `sales`; move to `invoices` later.
-- Commit the branch.
+- Merge to `main` / push when the owner is ready.
