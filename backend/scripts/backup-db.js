@@ -21,7 +21,8 @@ const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12);
 const file = path.join(dir, `${process.env.DB_NAME}-${stamp.slice(0, 8)}-${stamp.slice(8)}.sql.gz`);
 
 const args = ['-h', process.env.DB_HOST || '127.0.0.1', '-P', String(process.env.DB_PORT || 3306), '-u', process.env.DB_USER || 'root',
-  '--single-transaction', '--routines', '--triggers', process.env.DB_NAME];
+  // --no-tablespaces: on MySQL 8 a one-database user has no PROCESS right and the dump would stop.
+  '--single-transaction', '--no-tablespaces', '--routines', '--triggers', process.env.DB_NAME];
 const env = { ...process.env, MYSQL_PWD: process.env.DB_PASS || '' }; // password via env, not argv
 const dump = spawn(bin, args, { env });
 const out = fs.createWriteStream(file);

@@ -75,6 +75,9 @@ app.use((req, res, next) => {
 });
 
 // Rate Limiting (Brute force protection)
+// Behind Nginx: TRUST_PROXY=1 makes req.ip the visitor, so the login limit is per person, not one shared IP.
+if (process.env.TRUST_PROXY) app.set('trust proxy', Number(process.env.TRUST_PROXY));
+
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 30, // Limit each IP to 30 login attempts per window

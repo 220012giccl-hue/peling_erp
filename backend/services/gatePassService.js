@@ -16,8 +16,8 @@ async function create({ warehouseId, direction, type, refType, refId, refNo, par
     expectedReturnDate, remarks, qrToken: crypto.randomBytes(16).toString('hex'),
     status: 'issued', issuedBy: userId, issuedAt: new Date(), createdBy: userId,
   }, { transaction });
-  await GatePassItem.bulkCreate(items.map(i => ({
-    gatePassId: gp.id, variantId: i.variantId, unitId: i.unitId, factor: i.factor, qty: round3(i.qty),
+  await GatePassItem.bulkCreate(items.map((i, index) => ({
+    gatePassId: gp.id, lineNo: index + 1, variantId: i.variantId, unitId: i.unitId, factor: i.factor, qty: round3(i.qty),
     qtyPcs: round3(i.qtyPcs), refItemId: i.refItemId || null,
   })), { transaction });
   if (transaction) transaction.afterCommit(() => notify({ kind: 'gatepass_issued', warehouseId, gatePassId: gp.id }));

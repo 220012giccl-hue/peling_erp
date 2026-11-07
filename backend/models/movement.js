@@ -49,6 +49,7 @@ const GatePass = define('GatePass', 'gate_passes', {
 
 const GatePassItem = define('GatePassItem', 'gate_pass_items', {
   gatePassId: T.fk(),
+  lineNo: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   variantId: T.fk(), unitId: T.fk(),
   factor: { type: DataTypes.DECIMAL(12, 3), allowNull: false, defaultValue: 1 },
   qty: T.qty(), qtyPcs: T.qty(),

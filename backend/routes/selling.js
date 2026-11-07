@@ -28,6 +28,12 @@ router.use(auth, warehouseScope);
 const SELL = ['sale.retail.create', 'sale.wholesale.create'];
 const itemLines = (Model) => ({ model: Model, as: 'Items', include: [{ model: ProductVariant, include: [{ model: Product, attributes: ['id', 'name', 'code'] }] }, { model: Unit, attributes: ['code'] }] });
 
+const safeCustomer = { model: Customer, attributes: { exclude: ['portalPasswordHash'] } };
+const inScope = (req, doc) => !req.scope.warehouseIds || req.scope.warehouseIds.includes(doc.warehouseId);
+
+// Lines come back in the order they were entered (ids are random UUIDs).
+const byLine = (Model) => [{ model: Model, as: 'Items' }, 'lineNo', 'ASC'];
+
 // Live price/total preview for the sale screens (nothing saved).
 router.post('/preview', permit.any(SELL), handle(async (req) => {
   const warehouseId = writeWarehouse(req);
@@ -73,17 +79,18 @@ router.get('/invoices', permit.any(['sale.view', 'sale.viewAll']), handle(async 
 }));
 
 router.get('/invoices/held', permit.any(SELL), handle(async (req) =>
-  Invoice.findAll({ where: { ...scopeWhere(req), status: 'held', createdBy: req.user.id }, include: [itemLines(InvoiceItem), Customer], order: [['createdAt', 'DESC']] })));
+  Invoice.findAll({ where: { ...scopeWhere(req), status: 'held', createdBy: req.user.id }, include: [itemLines(InvoiceItem), Customer], order: [['createdAt', 'DESC'], byLine(InvoiceItem)] })));
 
 router.get('/invoices/:id', permit.any(['sale.view', 'sale.viewAll']), handle(async (req) => {
   const inv = await Invoice.findByPk(req.params.id, {
     include: [itemLines(InvoiceItem), { model: Customer, attributes: { exclude: ['portalPasswordHash'] } }, Warehouse, { model: User, as: 'Salesman', attributes: ['name'] },
       { model: ReceiptAllocation, as: 'Allocations', include: [{ model: CustomerReceipt, attributes: ['docNo', 'method', 'status', 'postedAt'] }] }],
+    order: [byLine(InvoiceItem)],
   });
   if (!inv) throw fail('Invoice not found', 404);
   const ids = req.scope.warehouseIds;
   if (ids && !ids.includes(inv.warehouseId)) throw fail('Invoice belongs to another warehouse', 403);
-  const gatePasses = await GatePass.findAll({ where: { refType: 'invoice', refId: inv.id }, include: [{ model: GatePassItem, as: 'Items' }] });
+  const gatePasses = await GatePass.findAll({ where: { refType: 'invoice', refId: inv.id }, include: [{ model: GatePassItem, as: 'Items' }], order: [byLine(GatePassItem)] });
   return protect(req, { ...inv.toJSON(), gatePasses });
 }));
 
@@ -95,7 +102,7 @@ router.post('/invoices', permit.any(SELL), handle(async (req) => {
     const inv = await salesService.createInvoice(req, req.body, t);
     // Retail: gate pass made with the bill (D10); the gate keeper scans the QR on the receipt.
     if (inv.status === 'posted' && inv.saleType === 'retail') {
-      const items = await InvoiceItem.findAll({ where: { invoiceId: inv.id }, transaction: t });
+      const items = await InvoiceItem.findAll({ where: { invoiceId: inv.id }, order: [['lineNo', 'ASC']], transaction: t });
       const customer = await Customer.findByPk(inv.customerId, { transaction: t });
       await gatePassService.create({ warehouseId: inv.warehouseId, direction: 'out', type: 'sale', refType: 'invoice', refId: inv.id, refNo: inv.docNo,
         partyType: 'customer', partyId: inv.customerId, partyName: inv.customerName || customer.name, userId: req.user.id,
@@ -153,7 +160,7 @@ router.post('/invoices/:id/cancel', permit('sale.cancel'), handle(async (req) =>
 // Wholesale delivery: outward gate pass for part or all of the invoice.
 // body: { items:[{ invoiceItemId, qty (in the line's unit) }] (empty = everything left), vehicleNo, driverName, driverPhone, transporter, biltyNo }
 router.post('/invoices/:id/dispatch', permit('gatepass.issue'), handle(async (req) => tx(async (t) => {
-  const inv = await Invoice.findByPk(req.params.id, { include: [{ model: InvoiceItem, as: 'Items' }, Customer], transaction: t, lock: t.LOCK.UPDATE });
+  const inv = await Invoice.findByPk(req.params.id, { include: [{ model: InvoiceItem, as: 'Items' }, Customer], order: [byLine(InvoiceItem)], transaction: t, lock: t.LOCK.UPDATE });
   if (!inv || inv.status !== 'posted') throw fail('Invoice not found');
   if (inv.warehouseId !== writeWarehouse(req)) throw fail('Invoice belongs to another warehouse');
   const passes = await GatePass.findAll({ where: { refType: 'invoice', refId: inv.id, status: { [Op.in]: ['issued', 'verified'] } }, include: [{ model: GatePassItem, as: 'Items' }], transaction: t });
@@ -184,7 +191,7 @@ async function saveQuoteOrOrder(req, kind, t) {
   const priced = await salesService.priceLines({ user: req.user, warehouseId, saleType: 'wholesale', items: (req.body.items || []).filter(i => Number(i.qty) > 0), approvals: req.body.approvals || {} }, t);
   if (!priced.lines.length) throw fail('Add at least one item');
   const tot = docMath.totals(priced.lines.map(l => l.m));
-  const lineRows = priced.lines.map(l => ({ variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor, qty: l.qty, qtyPcs: l.qtyPcs, rate: l.rate,
+  const lineRows = priced.lines.map((l, index) => ({ lineNo: index + 1, variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor, qty: l.qty, qtyPcs: l.qtyPcs, rate: l.rate,
     discountPercent: l.discountPercent, taxPercent: l.taxPercent, taxAmount: fromP(l.m.taxP), lineTotal: fromP(l.m.totalP) }));
   const head = { warehouseId, customerId, notes, subTotal: tot.subTotal, discountTotal: tot.discountTotal, taxTotal: tot.taxTotal, grandTotal: tot.grandTotal,
     salesmanUserId: req.user.id, createdBy: req.user.id };
@@ -202,10 +209,11 @@ async function saveQuoteOrOrder(req, kind, t) {
 }
 
 router.get('/quotations', permit.any(['quotation.create', 'sale.view']), handle(async (req) =>
-  Quotation.findAll({ where: scopeWhere(req), include: [Customer, itemLines(QuotationItem)], order: [['createdAt', 'DESC']], ...page(req) })));
+  Quotation.findAll({ where: scopeWhere(req), include: [safeCustomer, itemLines(QuotationItem)], order: [['createdAt', 'DESC'], byLine(QuotationItem)], ...page(req) })));
 router.get('/quotations/:id', permit.any(['quotation.create', 'sale.view']), handle(async (req) => {
-  const q = await Quotation.findByPk(req.params.id, { include: [Customer, Warehouse, itemLines(QuotationItem)] });
+  const q = await Quotation.findByPk(req.params.id, { include: [safeCustomer, Warehouse, itemLines(QuotationItem)], order: [byLine(QuotationItem)] });
   if (!q) throw fail('Quotation not found', 404);
+  if (!inScope(req, q)) throw fail('Quotation belongs to another warehouse', 403);
   return q;
 }));
 router.post('/quotations', permit('quotation.create'), handle((req) => tx((t) => saveQuoteOrOrder(req, 'quotation', t))));
@@ -214,7 +222,13 @@ router.post('/quotations', permit('quotation.create'), handle((req) => tx((t) =>
 router.get('/orders', permit.any(['saleorder.create', 'sale.view']), handle(async (req) => {
   const where = scopeWhere(req);
   if (req.query.status) where.status = req.query.status;
-  return SaleOrder.findAll({ where, include: [Customer, itemLines(SaleOrderItem)], order: [['createdAt', 'DESC']], ...page(req) });
+  return SaleOrder.findAll({ where, include: [safeCustomer, itemLines(SaleOrderItem)], order: [['createdAt', 'DESC'], byLine(SaleOrderItem)], ...page(req) });
+}));
+router.get('/orders/:id', permit.any(['saleorder.create', 'sale.view']), handle(async (req) => {
+  const o = await SaleOrder.findByPk(req.params.id, { include: [safeCustomer, Warehouse, itemLines(SaleOrderItem)], order: [byLine(SaleOrderItem)] });
+  if (!o) throw fail('Sale order not found', 404);
+  if (!inScope(req, o)) throw fail('Sale order belongs to another warehouse', 403);
+  return o;
 }));
 router.post('/orders', permit('saleorder.create'), handle((req) => tx((t) => saveQuoteOrOrder(req, 'order', t))));
 

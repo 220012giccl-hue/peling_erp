@@ -250,7 +250,7 @@ const Items = () => {
                       <td style={{ padding: 3 }}><select style={{ ...inputStyle, width: 70, padding: 7 }} value={v.packUnit} onChange={e => setV(i, 'packUnit', e.target.value)}>{['box', 'pkt', 'set', 'dzn', 'roll'].map(u => <option key={u}>{u}</option>)}</select></td>
                       <td style={{ padding: 3 }}><input style={{ ...inputStyle, width: 64, padding: 7 }} type="number" min="0" value={v.pcsPerPack} onChange={e => setV(i, 'pcsPerPack', e.target.value)} /></td>
                       {['retailPiece', 'retailPack', 'wholesalePack', 'wholesalePiece'].map(k => (
-                        <td key={k} style={{ padding: 3 }}><input style={{ ...inputStyle, width: 86, padding: 7 }} type="number" min="0" step="0.01" disabled={k.endsWith('Pack') && !(Number(v.pcsPerPack) > 1)} value={v[k]} onChange={e => setV(i, k, e.target.value)} /></td>
+                        <td key={k} style={{ padding: 3 }}><input style={{ ...inputStyle, width: 86, padding: 7 }} type="number" min="0" step="0.01" disabled={(k.endsWith('Pack') && !(Number(v.pcsPerPack) > 1)) || (!!v.id && !can('price.manage'))} value={v[k]} onChange={e => setV(i, k, e.target.value)} /></td>
                       ))}
                       <td style={{ padding: 3 }}><input style={{ ...inputStyle, width: 70, padding: 7 }} type="number" min="0" value={v.minStock} onChange={e => setV(i, 'minStock', e.target.value)} /></td>
                       <td style={{ padding: 3 }}>{!v.id && form.variants.length > 1 && <button type="button" onClick={() => setForm({ ...form, variants: form.variants.filter((_, j) => j !== i) })} style={{ border: 'none', background: 'transparent', cursor: 'pointer' }}><Trash2 size={15} color="#e11d48" /></button>}</td>
@@ -263,6 +263,11 @@ const Items = () => {
             <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>
               Hardware without sizes: leave length/width empty. Pack price empty = pieces × piece price. Wholesale price empty = retail price is used.
             </div>
+            {form.id && !can('price.manage') && (
+              <div data-testid="common-price-note" style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700 }}>
+                Prices of existing sizes are common to all branches: only the Owner or Admin can change them. A new size can be priced here.{branchMode ? ' For this branch only, use the "Branch price" button in the list.' : ''}
+              </div>
+            )}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <Button type="button" variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
               <Button type="submit">Save item</Button>

@@ -16,6 +16,13 @@ const router = express.Router();
 
 router.use(auth, warehouseScope);
 
+const canSetCommonPrice = (req) => req.user.isOwner || req.rights.permissions.has('price.manage');
+const mayUseWarehouse = (req, id) => req.scope.warehouseIds === null || req.scope.warehouseIds.includes(id);
+
+// Item forms: branch prices only for the user's own warehouses. Common prices of an existing size need
+// price.manage; a new size may be priced by whoever may add it, otherwise it could not be sold.
+const allowedPrices = (req, v) => (v.prices || []).filter(p => (p.warehouseId ? mayUseWarehouse(req, p.warehouseId) : !v.id || canSetCommonPrice(req)));
+
 // ---------------- masters ----------------
 router.get('/units', permit('product.view'), handle(() => Unit.findAll({ order: [['code', 'ASC']] })));
 router.post('/units', permit('product.create'), handle(async (req) => {
@@ -92,6 +99,7 @@ router.get('/products/:id', permit('product.view'), handle(async (req) => {
 }));
 
 router.post('/products', permit('product.create'), handle(async (req) => {
+  (req.body.variants || []).forEach(v => { v.prices = allowedPrices(req, { prices: v.prices }); });
   const product = await tx(async (t) => {
     const p = await catalogService.createProduct(req.body, req.user.id, t);
     await auditService.log(req, { module: 'catalog', action: 'CREATE', recordType: 'product', recordId: p.id, newValue: req.body }, t);
@@ -101,10 +109,7 @@ router.post('/products', permit('product.create'), handle(async (req) => {
 }));
 
 router.put('/products/:id', permit('product.edit'), handle(async (req) => {
-  // Common prices need price.manage; strip them otherwise.
-  if (!(req.user.isOwner || req.rights.permissions.has('price.manage'))) {
-    (req.body.variants || []).forEach(v => { v.prices = (v.prices || []).filter(p => p.warehouseId); });
-  }
+  (req.body.variants || []).forEach(v => { v.prices = allowedPrices(req, v); });
   await tx(async (t) => {
     await catalogService.updateProduct(req.params.id, req.body, req.user.id, t);
     await auditService.log(req, { module: 'catalog', action: 'UPDATE', recordType: 'product', recordId: req.params.id, newValue: req.body }, t);
@@ -152,7 +157,7 @@ router.get('/variants/:id/price', permit('price.view'), handle(async (req) => {
 router.put('/variants/:id/prices', permit.any(['price.manage', 'price.branchEdit']), handle(async (req) => {
   const { unitId, priceType, price, branch } = req.body;
   if (!['retail', 'wholesale'].includes(priceType)) throw fail('priceType must be retail or wholesale');
-  const canCommon = req.user.isOwner || req.rights.permissions.has('price.manage');
+  const canCommon = canSetCommonPrice(req);
   let warehouseId = null;
   if (branch || !canCommon) {
     if (!(req.user.isOwner || req.rights.permissions.has('price.branchEdit') || canCommon)) throw fail('No right to set branch prices', 403);
@@ -249,6 +254,11 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
             const match = existing.Variants.find(x => x.sizeLabel === label || (v.sku && x.sku === v.sku));
             if (match) { v.id = match.id; isNewSize[i] = false; }
           });
+          const priceKept = canSetCommonPrice(req) ? 0 : variants.filter((v, i) => !isNewSize[i] && v.prices.length).length;
+          if (priceKept) {
+            variants.forEach((v, i) => { if (!isNewSize[i]) v.prices = []; });
+            notes.push(`${first.itemName}: prices not changed for ${priceKept} existing size(s) — only the Owner or Admin can change common prices`);
+          }
           product = await catalogService.updateProduct(existing.id, {
             itemType: first.itemType || existing.itemType, categoryId: category?.id || existing.categoryId, designName: first.design || existing.designName, colour: first.colour || existing.colour, variants,
           }, req.user.id, t);
@@ -269,6 +279,7 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
           for (const [code, pcs] of Object.entries(v._opening)) {
             const w = byCode[String(code).toUpperCase()];
             if (!w) throw fail(`Row ${group[i]._row}: unknown warehouse code ${code}`);
+            if (Number(pcs) > 0 && !mayUseWarehouse(req, w.id)) throw fail(`Row ${group[i]._row}: you cannot add opening stock to warehouse ${code}`, 403);
             if (Number(pcs) > 0) (perWh[w.id] ||= []).push({ variantId: saved[i].id, qtyPcs: Number(pcs), unitCost: v._cost });
           }
         });

@@ -2,6 +2,7 @@ import React from 'react';
 import { LayoutDashboard, Package, ShoppingCart, Users, Briefcase, LogOut, User, Zap, DollarSign, Shield, Clock, Calendar, Pill, Truck, TrendingDown, Navigation, PieChart, Languages, Bot, FileText, AlertTriangle, Database, Warehouse, ShieldCheck, UserCog, KeyRound, DoorOpen, ClipboardCheck, Settings, Palette } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { isHiddenScreen } from '../utils/features';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import Appearance from './Appearance';
@@ -57,7 +58,7 @@ const Sidebar = ({ open, onClose }) => {
     { name: 'Change Password', icon: <KeyRound size={18} />, path: '/change-password', show: true },
   ];
 
-  const filtered = [...erpItems.filter(i => i.show), ...menuItems.filter(i => i.roles.includes(role)), ...adminItems.filter(i => i.show)];
+  const filtered = [...erpItems.filter(i => i.show), ...menuItems.filter(i => i.roles.includes(role) && !isHiddenScreen(i.path)), ...adminItems.filter(i => i.show)];
 
   const sidebarStyle = {
     width: 260, height: 'calc(100vh - 32px)',

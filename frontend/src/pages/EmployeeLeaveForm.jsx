@@ -324,6 +324,9 @@ const EmployeeLeaveForm = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
             <CheckCircle size={20} />
             <span>{success}</span>
+            <Link to="/leaves" style={{ marginLeft: 'auto', color: 'inherit', fontWeight: 900, whiteSpace: 'nowrap' }}>
+              View my leave status
+            </Link>
           </div>
 
           <Link

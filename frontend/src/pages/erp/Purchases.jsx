@@ -13,7 +13,7 @@ const Purchases = () => {
   const { can, access, warehouseId } = useAuth();
   const [tab, setTab] = useState('orders');
   const [msg, setMsg] = useState(null);
-  const suppliers = useLoad(() => erp.get('/parties/suppliers').then(r => r.data));
+  const suppliers = useLoad(() => (can('supplier.view') ? erp.get('/parties/suppliers').then(r => r.data) : Promise.resolve([])));
   const orders = useLoad(() => (tab === 'orders' ? erp.get('/purchase/orders').then(r => r.data) : Promise.resolve([])), [tab]);
   const grns = useLoad(() => (tab === 'grns' || tab === 'bills' ? erp.get('/purchase/grns').then(r => r.data) : Promise.resolve([])), [tab]);
   const bills = useLoad(() => (tab === 'bills' || tab === 'payments' ? erp.get('/purchase/bills').then(r => r.data) : Promise.resolve([])), [tab]);
@@ -54,7 +54,7 @@ const Purchases = () => {
       </NeedWarehouse>}>
       <Tabs value={tab} onChange={setTab} tabs={[
         { key: 'orders', label: 'Purchase orders' }, { key: 'grns', label: 'Goods received' }, { key: 'bills', label: 'Bills' },
-        { key: 'returns', label: 'Returns' }, { key: 'payments', label: 'Payments', show: can('spay.create') }, { key: 'suppliers', label: 'Suppliers' },
+        { key: 'returns', label: 'Returns' }, { key: 'payments', label: 'Payments', show: can('spay.create') }, { key: 'suppliers', label: 'Suppliers', show: can('supplier.view') },
       ]} />
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
 

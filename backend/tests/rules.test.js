@@ -5,7 +5,7 @@ process.env.DB_NAME = 'erp_paneling_test';
 const request = require('supertest');
 const { Op } = require('sequelize');
 const { app } = require('../server');
-const { sequelize, Role, Product, ProductVariant, Unit, WarehouseStock, StockMovement, User, Invoice, VariantPrice } = require('../models');
+const { sequelize, Role, Product, ProductVariant, Unit, VariantUnit, Warehouse, WarehouseStock, StockMovement, User, Invoice, VariantPrice } = require('../models');
 
 const api = () => request(app);
 const tok = {};
@@ -141,4 +141,158 @@ test('Excel import: opening stock per warehouse = sum of opening movements; box 
   expect(again.body.updated).toBe(1);
   expect(await stockOf(ids.w, v.id)).toBe(36);
   expect((await api().get('/api/stock/check').set(as('owner', 'all'))).body.problems).toEqual([]);
+});
+
+test('document lines keep the order they were entered: invoice, gate passes, quotation, sale order', async () => {
+  // Line ids are random UUIDs, so without a saved line number these come back shuffled.
+  const variants = await ProductVariant.findAll({ limit: 8, order: [['id', 'DESC']] });
+  expect(variants.length).toBeGreaterThanOrEqual(6);
+  const items = [];
+  for (const v of variants) {
+    const base = await VariantUnit.findOne({ where: { variantId: v.id, isBase: true } });
+    items.push({ variantId: v.id, unitId: base.unitId, qty: 1 });
+  }
+  ok(await api().post('/api/stock/adjustments').set(as('owner', ids.w)).send({ reason: 'found', items: items.map(i => ({ ...i, qty: 20, unitCost: 1 })) }), 'line order stock');
+  const entered = items.map(i => i.variantId);
+  const order = (doc) => doc.Items.map(i => i.variantId);
+
+  const retail = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'retail', customerId: ids.cust, items }), 'retail');
+  const retailFull = ok(await api().get(`/api/selling/invoices/${retail.id}`).set(as('owner', ids.w)), 'retail full');
+  expect(order(retailFull)).toEqual(entered);
+  expect(order(retailFull.gatePasses[0])).toEqual(entered);
+  const retailPass = ok(await api().get(`/api/gate-passes/${retailFull.gatePasses[0].id}`).set(as('owner', ids.w)), 'retail pass');
+  expect(order(retailPass)).toEqual(entered);
+  const lookup = ok(await api().get(`/api/gate-passes/lookup/${retailPass.docNo}`).set(as('owner', ids.w)), 'lookup');
+  expect(order(lookup)).toEqual(entered);
+
+  const whole = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'wholesale', customerId: ids.cust, items }), 'wholesale');
+  const dispatched = ok(await api().post(`/api/selling/invoices/${whole.id}/dispatch`).set(as('owner', ids.w)).send({ vehicleNo: 'LINE-1' }), 'dispatch');
+  expect(order(ok(await api().get(`/api/gate-passes/${dispatched.id}`).set(as('owner', ids.w)), 'dispatch pass'))).toEqual(entered);
+  const register = ok(await api().get('/api/gate-passes').set(as('owner', ids.w)), 'register');
+  expect(order(register.find(g => g.id === dispatched.id))).toEqual(entered);
+
+  const q = ok(await api().post('/api/selling/quotations').set(as('owner', ids.w)).send({ customerId: ids.cust, items }), 'quotation');
+  expect(order(ok(await api().get(`/api/selling/quotations/${q.id}`).set(as('owner', ids.w)), 'quotation full'))).toEqual(entered);
+  const quotes = ok(await api().get('/api/selling/quotations').set(as('owner', ids.w)), 'quotations');
+  expect(order(quotes.find(x => x.id === q.id))).toEqual(entered);
+
+  const so = ok(await api().post('/api/selling/orders').set(as('owner', ids.w)).send({ customerId: ids.cust, items }), 'order');
+  const orders = ok(await api().get('/api/selling/orders').set(as('owner', ids.w)), 'orders');
+  expect(order(orders.find(x => x.id === so.id))).toEqual(entered);
+});
+
+test('leave status: the applicant sees only their own requests and the decision; the full list stays with approvers', async () => {
+  const apply = (reason) => api().post('/api/leaves/apply').set(as('cashier')).send({ leaveType: 'casual', startDate: '2026-12-01', endDate: '2026-12-02', days: 2, reason });
+  const mine = async (who) => ok(await api().get('/api/leaves/my').set(as(who)), 'my leaves');
+
+  const first = await apply('Family event in the city');
+  expect(first.status).toBe(201);
+  const firstId = first.body.leave.id;
+  expect((await mine('cashier')).find(l => l.id === firstId).status).toBe('pending');
+  expect((await mine('pricer')).some(l => l.id === firstId)).toBe(false);
+
+  expect((await api().get('/api/leaves').set(as('cashier'))).status).toBe(403);
+  expect((await api().put(`/api/leaves/${firstId}/status`).set(as('cashier')).send({ status: 'approved' })).status).toBe(403);
+
+  expect((await api().put(`/api/leaves/${firstId}/status`).set(as('head')).send({ status: 'approved' })).status).toBe(200);
+  expect((await mine('cashier')).find(l => l.id === firstId).status).toBe('approved');
+
+  const second = await apply('Personal work at home');
+  expect((await api().put(`/api/leaves/${second.body.leave.id}/status`).set(as('head')).send({ status: 'rejected', rejectionReason: 'Stock count that week' })).status).toBe(200);
+  const rejected = (await mine('cashier')).find(l => l.id === second.body.leave.id);
+  expect([rejected.status, rejected.rejectionReason]).toEqual(['rejected', 'Stock count that week']);
+});
+
+test('head item limits: common prices of existing sizes stay locked in forms and import; other branches are off limits', async () => {
+  const other = ok(await api().post('/api/warehouses').set(as('owner')).send({ code: 'RL2', name: 'Rules Two', type: 'both' }), 'other warehouse').id;
+  const product = await Product.findOne({ where: { name: 'PVC Wall Panel - Walnut' } });
+  const retailPrice = async (wh) => ok(await api().get(`/api/catalog/variants/${ids.variant}/price?unitId=${ids.pcs}&priceType=retail`).set(as('owner', wh)), 'price').price;
+  const row = { itemName: product.name, itemType: 'paneling', category: 'PVC Wall Panels', length: 10, lengthUnit: 'ft', width: 8, widthUnit: 'in', packUnit: 'box', pcsPerPack: 10 };
+  const before = await retailPrice(ids.w);
+
+  // Excel: an existing size keeps its common price, and the result says so
+  const imp = ok(await api().post('/api/catalog/products/import').set(as('head', ids.w)).send({ rows: [{ ...row, retailPiece: 1234, minStock: 7 }] }), 'head import');
+  expect([imp.updated, imp.errors.length]).toEqual([1, 0]);
+  expect(imp.notes.join(' ')).toMatch(/prices not changed/i);
+  expect(await retailPrice(ids.w)).toBe(before);
+
+  // Item form: same for a common price; a branch price for another warehouse is dropped
+  const body = { name: product.name, variants: [{ id: ids.variant, lengthValue: 10, lengthUnit: 'ft', widthValue: 8, widthUnit: 'in', units: [{ unitCode: 'box', factor: 10 }],
+    prices: [{ unitCode: 'pcs', priceType: 'retail', price: 1234 }, { unitCode: 'pcs', priceType: 'retail', price: 1234, warehouseId: other }] }] };
+  ok(await api().put(`/api/catalog/products/${product.id}`).set(as('head', ids.w)).send(body), 'head edit');
+  expect(await retailPrice(ids.w)).toBe(before);
+  expect(await retailPrice(other)).toBe(before);
+
+  // A new size can still be priced by the head, otherwise it could not be sold
+  const added = ok(await api().put(`/api/catalog/products/${product.id}`).set(as('head', ids.w)).send({ name: product.name, variants: [{ lengthValue: 9, lengthUnit: 'ft', widthValue: 8, widthUnit: 'in',
+    prices: [{ unitCode: 'pcs', priceType: 'retail', price: 555 }] }] }), 'head new size');
+  const size = added.Variants.find(v => v.sizeLabel === '9 ft × 8 in');
+  expect(ok(await api().get(`/api/catalog/variants/${size.id}/price?unitId=${ids.pcs}&priceType=retail`).set(as('owner', ids.w)), 'new size price').price).toBe(555);
+
+  // Opening stock: own branch yes, another branch no (and nothing is saved)
+  const denied = ok(await api().post('/api/catalog/products/import').set(as('head', ids.w)).send({ rows: [{ ...row, itemName: 'Head Other Branch Item', retailPiece: 100, openingStock: { RL2: 5 } }] }), 'other branch stock');
+  expect([denied.created, denied.errors.length]).toEqual([0, 1]);
+  expect(denied.errors[0].message).toMatch(/cannot add opening stock/i);
+  expect(await Product.findOne({ where: { name: 'Head Other Branch Item' } })).toBeNull();
+  const allowed = ok(await api().post('/api/catalog/products/import').set(as('head', ids.w)).send({ rows: [{ ...row, itemName: 'Head Own Branch Item', retailPiece: 100, purchasePrice: 50, openingStock: { RUL: 5 } }] }), 'own branch stock');
+  expect([allowed.created, allowed.errors.length]).toEqual([1, 0]);
+  const own = await Product.findOne({ where: { name: 'Head Own Branch Item' }, include: [{ model: ProductVariant, as: 'Variants' }] });
+  expect(await stockOf(ids.w, own.Variants[0].id)).toBe(5);
+
+  // The owner can still change a common price by Excel
+  ok(await api().post('/api/catalog/products/import').set(as('owner', ids.w)).send({ rows: [{ ...row, retailPiece: before + 1 }] }), 'owner import');
+  expect(await retailPrice(ids.w)).toBe(before + 1);
+  ok(await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.w)).send({ unitId: ids.pcs, priceType: 'retail', price: before }), 'restore');
+});
+
+test('sale orders and quotations open by id: in the right warehouse only, lines in order, no portal password hash', async () => {
+  const otherId = (await Warehouse.findOne({ where: { code: 'RL2' } })).id;
+  const otherHead = await makeUser('Rule Head Two', 'rhead2@test.local', '03130000009', 'wh_manager', otherId);
+  tok.otherHead = otherHead;
+  const items = [{ variantId: ids.variant, unitId: ids.pcs, qty: 2 }];
+  const order = ok(await api().post('/api/selling/orders').set(as('head', ids.w)).send({ customerId: ids.cust, items }), 'order');
+  const quote = ok(await api().post('/api/selling/quotations').set(as('head', ids.w)).send({ customerId: ids.cust, items }), 'quotation');
+
+  const openedOrder = await api().get(`/api/selling/orders/${order.id}`).set(as('head', ids.w));
+  expect(openedOrder.status).toBe(200);
+  expect(openedOrder.body.docNo).toBe(order.docNo);
+  expect(openedOrder.body.Items[0].ProductVariant.Product.name).toBe('PVC Wall Panel - Walnut');
+  expect(openedOrder.body.Customer.name).toBe('Rule Customer');
+  expect(openedOrder.body.Warehouse.code).toBe('RUL');
+  expect(openedOrder.body.Customer.portalPasswordHash).toBeUndefined();
+
+  const openedQuote = await api().get(`/api/selling/quotations/${quote.id}`).set(as('head', ids.w));
+  expect(openedQuote.status).toBe(200);
+  expect(openedQuote.body.Customer.portalPasswordHash).toBeUndefined();
+  const list = ok(await api().get('/api/selling/orders').set(as('head', ids.w)), 'orders');
+  expect(list[0].Customer.portalPasswordHash).toBeUndefined();
+
+  expect((await api().get(`/api/selling/orders/${order.id}`).set(as('otherHead', otherId))).status).toBe(403);
+  expect((await api().get(`/api/selling/quotations/${quote.id}`).set(as('otherHead', otherId))).status).toBe(403);
+  expect((await api().get('/api/selling/orders/00000000-0000-0000-0000-000000000000').set(as('head', ids.w))).status).toBe(404);
+
+  // quick add of a customer follows the right
+  expect((await api().post('/api/parties/customers').set(as('cashier', ids.w)).send({ name: 'Cashier Quick' })).status).toBe(403);
+  const quick = await api().post('/api/parties/customers').set(as('head', ids.w)).send({ name: 'Head Quick', phone: '0300', customerType: 'retail', priceType: 'retail' });
+  expect(quick.status).toBeLessThan(300);
+  expect(quick.body.customerType).toBe('retail');
+});
+
+test('every report answers for one warehouse and for all, with every grouping (MySQL 8 refuses loose GROUP BY)', async () => {
+  const reportKeys = require('../routes/moreReports').keys;
+  const direct = ['sales-register', 'profit-by-item', 'purchase-register', 'stock-summary', 'tax', 'expenses', 'gate-register'];
+  const groupings = { 'sales-summary': ['customer', 'salesman', 'warehouse', 'type'], 'profit-summary': ['warehouse', 'customer', 'salesman', 'type'], 'purchase-summary': ['supplier', 'product'] };
+  expect(reportKeys.length).toBeGreaterThanOrEqual(24);
+  const failed = [];
+  for (const wh of [ids.w, 'all']) {
+    for (const key of [...direct, ...reportKeys]) {
+      for (const by of [undefined, ...(groupings[key] || [])]) {
+        const r = await api().get(`/api/analytics/reports/${key}?from=2020-01-01&to=2030-01-01&days=30${by ? `&by=${by}` : ''}`).set(as('owner', wh));
+        if (r.status !== 200) failed.push(`${key}${by ? `/${by}` : ''} [${wh === 'all' ? 'all' : 'one'}]: ${r.status}`);
+      }
+    }
+    const dash = await api().get('/api/analytics/dashboard?from=2020-01-01').set(as('owner', wh));
+    if (dash.status !== 200) failed.push(`dashboard [${wh === 'all' ? 'all' : 'one'}]: ${dash.status}`);
+  }
+  expect(failed).toEqual([]);
 });

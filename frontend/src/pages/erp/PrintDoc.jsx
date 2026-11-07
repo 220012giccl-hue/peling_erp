@@ -1,4 +1,4 @@
-// Print view for invoices, gate passes and quotations. Layout follows the printer:
+// Print view for invoices, gate passes, quotations and sale orders. Layout follows the printer:
 // thermal80 (counter slip), a5 (half page) or a4 (full invoice). Uses the browser print dialog.
 import React, { useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
@@ -24,7 +24,7 @@ const PrintDoc = () => {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const url = docType === 'invoice' ? `/selling/invoices/${id}` : docType === 'gatepass' ? `/gate-passes/${id}` : `/selling/quotations/${id}`;
+    const url = docType === 'invoice' ? `/selling/invoices/${id}` : docType === 'gatepass' ? `/gate-passes/${id}` : docType === 'order' ? `/selling/orders/${id}` : `/selling/quotations/${id}`;
     Promise.all([erp.get(url), erp.get('/business/profile'), erp.get('/business/settings'), erp.get('/business/print-preferences').catch(() => ({ data: [] }))])
       .then(async ([d, b, s, pr]) => {
         setDoc(d.data); setBiz(b.data); setSettings(s.data);
@@ -46,20 +46,20 @@ const PrintDoc = () => {
   const thermal = layout === 'thermal80';
   const isInvoice = docType === 'invoice';
   const isGate = docType === 'gatepass';
-  const title = isGate ? `GATE PASS (${doc.direction.toUpperCase()})` : isInvoice ? (doc.saleType === 'retail' ? 'SALE RECEIPT' : (Number(doc.taxTotal) > 0 ? 'SALES TAX INVOICE' : 'INVOICE')) : 'QUOTATION';
+  const title = isGate ? `GATE PASS (${doc.direction.toUpperCase()})` : isInvoice ? (doc.saleType === 'retail' ? 'SALE RECEIPT' : (Number(doc.taxTotal) > 0 ? 'SALES TAX INVOICE' : 'INVOICE')) : docType === 'order' ? 'SALE ORDER' : 'QUOTATION';
   const party = isGate ? doc.partyName : doc.Customer?.isWalkIn ? (doc.customerName || 'Walk-in customer') : doc.Customer?.name;
   const cell = { padding: thermal ? '2px 0' : '4px 6px', borderBottom: thermal ? 'none' : '1px solid #ddd', textAlign: 'left' };
   const right = { ...cell, textAlign: 'right' };
 
   return (
     <div style={{ background: 'white', color: '#000', minHeight: '100vh', fontFamily: thermal ? 'monospace' : "'Outfit', Arial, sans-serif" }}>
-      <style>{`@page { size: ${p.size}; margin: ${thermal ? '2mm' : '10mm'}; } @media print { .noprint { display: none } body { background: white } }`}</style>
+      <style>{`@page { size: ${p.size}; margin: ${thermal ? '2mm' : '10mm'}; } @media print { .noprint { display: none } body { background: white } } @media screen and (max-width: 800px) { .print-sheet { width: auto !important; } .print-head, .print-sign { flex-wrap: wrap; } .print-lines { overflow-x: auto; } }`}</style>
       <div className="noprint" style={{ padding: 10, display: 'flex', gap: 8, background: '#f1f5f9' }}>
         {Object.keys(PAGE).map(l => <a key={l} href={`?layout=${l}`} style={{ fontWeight: l === layout ? 900 : 500 }}>{l}</a>)}
         <button onClick={() => window.print()}>Print</button>
       </div>
-      <div style={{ width: p.width, margin: '0 auto', fontSize: p.font, padding: thermal ? 0 : 8 }}>
-        <div style={{ textAlign: thermal ? 'center' : 'left', display: 'flex', justifyContent: 'space-between', flexDirection: thermal ? 'column' : 'row', gap: 6, borderBottom: '2px solid #000', paddingBottom: 6 }}>
+      <div className="print-sheet" style={{ width: p.width, margin: '0 auto', fontSize: p.font, padding: thermal ? 0 : 8 }}>
+        <div className="print-head" style={{ textAlign: thermal ? 'center' : 'left', display: 'flex', justifyContent: 'space-between', flexDirection: thermal ? 'column' : 'row', gap: 6, borderBottom: '2px solid #000', paddingBottom: 6 }}>
           <div>
             {!thermal && biz.logoUrl && <img src={biz.logoUrl} alt="" style={{ height: 44 }} />}
             <div style={{ fontWeight: 900, fontSize: p.font + 5 }}>{biz.name}</div>
@@ -70,7 +70,7 @@ const PrintDoc = () => {
           <div style={{ textAlign: thermal ? 'center' : 'right' }}>
             <div style={{ fontWeight: 900, fontSize: p.font + 3 }}>{title}</div>
             <div>No. <b>{doc.docNo}</b></div>
-            <div>{dateTimeFmt(doc.invoiceDate || doc.issuedAt || doc.date)}</div>
+            <div>{dateTimeFmt(doc.invoiceDate || doc.issuedAt || doc.orderDate || doc.date)}</div>
             {isGate && doc.refNo && <div>Ref {doc.refNo}</div>}
           </div>
         </div>
@@ -83,7 +83,7 @@ const PrintDoc = () => {
           {isGate && <div>Vehicle {doc.vehicleNo || '—'} · Driver {doc.driverName || '—'} {doc.driverPhone || ''}</div>}
         </div>
 
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <div className="print-lines"><table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr style={{ borderBottom: '1px solid #000' }}>
             <th style={cell}>Item</th><th style={right}>Qty</th>
             {!isGate && <><th style={right}>Rate</th>{!thermal && <th style={right}>Disc</th>}{!thermal && Number(doc.taxTotal) > 0 && <th style={right}>Tax</th>}<th style={right}>Amount</th></>}
@@ -98,7 +98,7 @@ const PrintDoc = () => {
               {isGate && <td style={right}>{qtyFmt(i.qtyPcs)}</td>}
             </tr>
           ))}</tbody>
-        </table>
+        </table></div>
 
         {!isGate && (
           <div style={{ marginTop: 6, marginLeft: 'auto', width: thermal ? '100%' : '50%' }}>
@@ -122,7 +122,7 @@ const PrintDoc = () => {
           </div>
         )}
         {isGate && !thermal && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 40 }}>
+          <div className="print-sign" style={{ display: 'flex', justifyContent: 'space-between', marginTop: 40 }}>
             <div>Issued by: {doc.Issuer?.name}</div><div>Gate keeper: ____________</div><div>Driver: ____________</div>
           </div>
         )}

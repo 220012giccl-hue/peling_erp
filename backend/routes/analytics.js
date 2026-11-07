@@ -158,7 +158,7 @@ router.get('/reports/expenses', permit('report.cash'), handle(async (req) => {
   const s = scope(req, 'e');
   return q(`SELECT COALESCE(c.name, e.category) category, c.nature, w.code warehouse, COUNT(*) cnt, SUM(e.amount) total FROM expenses e
     LEFT JOIN expense_categories c ON c.id=e.categoryId LEFT JOIN warehouses w ON w.id=e.warehouseId
-    WHERE e.status='approved' AND e.docNo IS NOT NULL AND e.date BETWEEN :from AND :to ${s.clause} GROUP BY category, c.nature, w.code ORDER BY total DESC`,
+    WHERE e.status='approved' AND e.docNo IS NOT NULL AND e.date BETWEEN :from AND :to ${s.clause} GROUP BY COALESCE(c.name, e.category), c.nature, w.code ORDER BY total DESC`,
   { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), wids: s.wids });
 }));
 

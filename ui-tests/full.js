@@ -327,7 +327,7 @@ async function newUserFlow() {
   if (forced) {
     await page.type('input[autocomplete="current-password"]', 'Temp12345');
     const n = await page.$$('input[autocomplete="new-password"]'); await n[0].type('Fresh12345'); await n[1].type('Fresh12345');
-    await page.evaluate(() => [...document.querySelectorAll('button[type=submit]')][0].click()); await sleep(2500);
+    await page.evaluate(() => [...document.querySelectorAll('button[type=submit]')][0].click()); await sleep(2500); await settle(page);
     note('new user: password changed and inside', !(await page.$('input[autocomplete="current-password"]')) && !page.url().includes('/login'));
   }
   await ctx.close();
@@ -600,12 +600,30 @@ async function lhrFlows() {
   const wsNo = (await modalText(sales)).match(/Saved (\S+)/)?.[1];
   note('wholesale: credit invoice saved', !!wsNo, wsNo || (await text(sales, '.erp-page')).match(/Approval needed|error[^\n]*/i)?.[0]);
   await closeModal(sales);
+  // new customer from the sale screen, picked at once
+  note('wholesale: New customer opens', await click(sales, 'New customer', { loose: true }) && await has(sales, /Save customer/, '.erp-modal'));
+  await typeIn(sales, 'input[required]', 'UI Quick Customer', { scope: '.erp-modal' });
+  await typeIn(sales, 'input:not([required])', '03009998877', { scope: '.erp-modal' });
+  await click(sales, 'Save customer', { scope: '.erp-modal' });
+  note('wholesale: new customer saved and selected', await has(sales, /UI Quick Customer/, '[data-tour="sale-customer"]') && await countBtn(sales, 'Change') === 1);
+  note('wholesale: salesman has no retail switch', !(await has(sales, /^Retail$/m, '[data-tour="page-actions"]')));
+  await go(cashier, '/pos'); note('retail: cashier has no New customer (no customer.manage)', !(await has(cashier, /New customer/, '[data-tour="sale-customer"]')));
+  await go(head, '/pos');
+  note('retail: head sees New customer and the Retail/Wholesale switch', await has(head, /New customer/, '[data-tour="sale-customer"]') && await has(head, /Wholesale/, '[data-tour="page-actions"]'));
+  await click(head, 'Wholesale', { scope: '[data-tour="page-actions"]' }); note('switch: Wholesale opens the wholesale screen', new URL(head.url()).pathname === '/wholesale');
+  await go(head, '/invoices');
+  note('invoices: both new invoice buttons', await has(head, /New retail invoice/) && await has(head, /New wholesale invoice/));
+  await click(head, 'New retail invoice'); note('invoices: New retail invoice opens the counter', new URL(head.url()).pathname === '/pos');
   await tab(sales, 'Quotations'); await click(sales, 'New quotation');
+  note('quotation form: New customer available', await has(sales, /New customer/, '.erp-modal'));
   await typeIn(sales, 'input[placeholder^="Search wholesale customer"]', 'Madina', { scope: '.erp-modal' }); await sleep(900);
   await sales.evaluate(() => [...document.querySelectorAll('.erp-modal div[style*="cursor: pointer"]')][0]?.click()); await sleep(300);
   await pickItem(sales, 'Walnut', { scope: '.erp-modal' });
   await click(sales, 'Save', { scope: '.erp-modal' }); note('wholesale: quotation saved', await has(sales, /Saved/) && await has(sales, /LHR-QT/));
   await click(sales, 'Print'); note('wholesale: quotation print', (await opened(sales)).some(u => u.includes('/print/quotation/')));
+  await click(sales, 'View'); note('wholesale: quotation view shows customer and lines', await has(sales, /LHR-QT/, '.erp-modal') && await has(sales, /Walnut/, '.erp-modal'));
+  await click(sales, 'A5', { scope: '.erp-modal' }); note('wholesale: quotation view prints', (await opened(sales)).some(u => /\/print\/quotation\/.*layout=a5/.test(u)));
+  await closeModal(sales);
   note('wholesale: quotation → order', await click(sales, 'To order') && await has(sales, /Order made from quotation/));
   await tab(sales, 'Sale orders'); await click(sales, 'New sale order');
   await typeIn(sales, 'input[placeholder^="Search wholesale customer"]', 'Madina', { scope: '.erp-modal' }); await sleep(900);
@@ -613,6 +631,14 @@ async function lhrFlows() {
   await pickItem(sales, 'Ceiling', { scope: '.erp-modal' });
   await click(sales, 'Save', { scope: '.erp-modal' }); note('wholesale: sale order saved', await has(sales, /Saved/) && (await text(sales, '.erp-page')).split('LHR-SO').length >= 3);
   note('wholesale: salesman has no Confirm', !(await has(sales, /\bConfirm\b/)));
+  await click(sales, 'View'); note('wholesale: order view shows lines', await has(sales, /LHR-SO/, '.erp-modal') && await has(sales, /Ceiling|Walnut/, '.erp-modal'));
+  await click(sales, 'A4', { scope: '.erp-modal' });
+  const orderUrl = (await opened(sales)).find(u => u.includes('/print/order/'));
+  note('wholesale: order view prints', !!orderUrl, orderUrl || '');
+  await closeModal(sales);
+  await go(sales, orderUrl || '/wholesale');
+  note('wholesale: order print page shows SALE ORDER and its lines', await has(sales, /SALE ORDER/) && await has(sales, /LHR-SO/) && await has(sales, /Ceiling|Walnut/));
+  await go(sales, '/wholesale'); await tab(sales, 'Sale orders');
   await go(head, '/wholesale'); await tab(head, 'Sale orders');
   note('wholesale: head confirms order', await click(head, 'Confirm') && await has(head, /Order confirmed/));
   note('wholesale: invoice from order', await click(head, 'Invoice') && await has(head, /Invoice made from order/));
@@ -663,6 +689,10 @@ async function lhrFlows() {
   await tab(head, 'Items & prices'); await typeIn(head, 'input[placeholder^="Search name, code"]', 'Walnut'); await sleep(900);
   await click(head, 'Branch price'); await click(head, 'Save', { scope: '.erp-modal' }); await tab(head, 'Branch price differences');
   note('items: empty branch price removes override', !(await has(head, /999/)));
+  await go(head, '/items');
+  await head.evaluate(() => document.querySelector('.erp-page tbody tr button')?.click()); await sleep(900);
+  note('items: head sees common prices locked with the reason', await has(head, /only the Owner or Admin can change them/, '.erp-modal') && await head.evaluate(() => { const row = document.querySelector('.erp-modal tbody tr'); return [...row.querySelectorAll('input[type=number]')].filter(i => i.disabled).length >= 4; }));
+  await closeModal(head);
   await go(head, '/'); note('dashboard: branch head sees own warehouse', await has(head, /LHR|Lahore/));
   await go(head, '/users'); note('users: head sees only LHR staff', await has(head, /Sana/) && !(await has(head, /Bilal/)));
   await go(head, '/roles'); note('roles: head read-only list', await has(head, /Cashier/) && !(await has(head, /New role/)));
@@ -756,8 +786,39 @@ async function smokeFlows() {
     note(`smoke ${e}: ${allowed.length} pages, no errors`, problems.length === before, allowed.join(' '));
     if (e === 'auditor@erp.local') { await go(page, '/stock'); note('auditor: sees avg cost', await has(page, /Avg cost/)); }
     if (e === 'zain.cashier@erp.local') { await page.setViewport({ width: 390, height: 800 }); await go(page, '/pos'); await shot(page, 'phone_pos'); note('phone: no horizontal scroll', await page.evaluate(() => document.documentElement.scrollWidth <= 392)); await page.evaluate(() => document.querySelector('button[aria-label=Menu]')?.click()); await sleep(500); note('phone: drawer opens', await page.evaluate(() => !!document.querySelector('.erp-sidebar.open'))); }
+    if (e === 'saeed.store@erp.local') { await go(page, '/purchases'); note('store keeper: no Suppliers tab on Purchases (no supplier.view)', await has(page, /Purchase orders/) && !(await has(page, /\bSuppliers\b/, '[data-tour="tabs"]'))); }
     await page._ctx.close();
   }
+  // whoever applies for leave sees their own status; staff never hit the approvers-only list
+  const staff = await session('zain.cashier@erp.local', 'Demo1234', 'FSD');
+  let denied = 0;
+  staff.on('response', r => { if (r.status() === 403 && /\/api\/leaves/.test(r.url())) denied += 1; });
+  const applied = await api(staff, 'POST', '/leaves/apply', { leaveType: 'casual', startDate: '2026-12-01', endDate: '2026-12-02', days: 2, reason: 'UI test family event' });
+  note('leaves: staff can apply', applied.status === 201, JSON.stringify(applied.body).slice(0, 160));
+  await go(staff, '/leaves');
+  note('leaves: applicant sees own request as pending', await has(staff, /Pending/, '[data-testid="my-leaves"]') && await has(staff, /UI test family event/, '[data-testid="my-leaves"]'));
+  note('leaves: staff has no approve table and no 403', !(await has(staff, /Pending Leave Requests/)) && denied === 0, `403s: ${denied}`);
+  const head = await session('tariq.head@erp.local', 'Demo1234', 'FSD');
+  await go(head, '/leaves');
+  note('leaves: approver sees the request to review', await has(head, /Pending Leave Requests/) && await has(head, /UI test family event/));
+  const decided = await api(head, 'PUT', `/leaves/${applied.body?.leave?.id}/status`, { status: 'rejected', rejectionReason: 'UI test busy season' });
+  note('leaves: approver can decide', decided.status === 200, JSON.stringify(decided.body).slice(0, 160));
+  await go(staff, '/leaves');
+  note('leaves: applicant sees rejected with the reason', await has(staff, /Rejected/, '[data-testid="my-leaves"]') && await has(staff, /UI test busy season/, '[data-testid="my-leaves"]'));
+  await head._ctx.close(); await staff._ctx.close();
+  // printed documents fit a phone screen
+  const owner = await session('owner@erp.local', 'Owner1234', 'all');
+  await owner.setViewport({ width: 390, height: 800 });
+  const firstOf = async (url) => { const b = (await api(owner, 'GET', url)).body; return (b.rows || b)[0]?.id; };
+  for (const [type, url] of [['invoice', '/selling/invoices'], ['gatepass', '/gate-passes'], ['quotation', '/selling/quotations']]) {
+    const id = await firstOf(url);
+    for (const layout of ['thermal80', 'a5', 'a4']) {
+      await go(owner, `/print/${type}/${id}?layout=${layout}`, 1000);
+      const w = await owner.evaluate(() => document.documentElement.scrollWidth);
+      note(`print ${type} ${layout}: fits a phone`, !!id && w <= 392, `width ${w}`);
+    }
+  }
+  await owner._ctx.close();
 }
 
 (async () => {

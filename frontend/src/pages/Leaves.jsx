@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { leaveAPI, employeeAPI } from '../api';
 import { useLanguage } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 
 import {
   Calendar,
@@ -16,14 +17,28 @@ import {
   Plus,
 } from 'lucide-react';
 
+// Same roles as the server's GET /api/leaves check.
+const APPROVER_ROLES = ['admin', 'hr', 'manager'];
+
+const LEAVE_TYPE_LABELS = {
+  annual: 'Annual Leave',
+  medical: 'Sick Leave',
+  casual: 'Casual Leave',
+  unpaid: 'Unpaid Leave',
+  other: 'Other Leave',
+};
+
 const Leaves = () => {
   const { t, isRTL } = useLanguage();
+  const { user } = useAuth();
+  const canManage = APPROVER_ROLES.includes(user?.role);
 
   // =========================================================
   // STATES
   // =========================================================
 
   const [leaves, setLeaves] = useState([]);
+  const [myLeaves, setMyLeaves] = useState([]);
   const [employees, setEmployees] = useState([]);
 
   const [loading, setLoading] = useState(true);
@@ -257,11 +272,28 @@ const Leaves = () => {
       setLoading(true);
       setError('');
 
-      const [leaveResult, employeeResult] =
+      const [myResult, leaveResult, employeeResult] =
         await Promise.allSettled([
-          leaveAPI.getAll(),
-          employeeAPI.getAll(),
+          leaveAPI.getMy(),
+          canManage ? leaveAPI.getAll() : Promise.resolve({ data: [] }),
+          canManage ? employeeAPI.getAll() : Promise.resolve({ data: [] }),
         ]);
+
+      // -----------------------------------------------------
+      // MY LEAVES
+      // -----------------------------------------------------
+
+      if (myResult.status === 'fulfilled') {
+        setMyLeaves(normalizeArray(myResult.value?.data));
+      } else {
+        setMyLeaves([]);
+
+        setError(
+          myResult.reason?.response?.data?.message ||
+            myResult.reason?.message ||
+            'Unable to load your leave requests.'
+        );
+      }
 
       // -----------------------------------------------------
       // LEAVES
@@ -333,18 +365,20 @@ const Leaves = () => {
   }, []);
 
   // =========================================================
-  // COUNTS
+  // COUNTS (approvers: all requests, everyone else: their own)
   // =========================================================
 
+  const statsSource = canManage ? leaves : myLeaves;
+
   const pendingCount = useMemo(() => {
-    return leaves.filter(
+    return statsSource.filter(
       (leave) =>
         normalizeStatus(leave.status) === 'pending'
     ).length;
-  }, [leaves]);
+  }, [statsSource]);
 
   const activeCount = useMemo(() => {
-    return leaves.filter((leave) => {
+    return statsSource.filter((leave) => {
       const status = normalizeStatus(leave.status);
 
       return (
@@ -352,11 +386,11 @@ const Leaves = () => {
         status === 'active'
       );
     }).length;
-  }, [leaves]);
+  }, [statsSource]);
 
   const totalCount = useMemo(() => {
-    return leaves.length;
-  }, [leaves]);
+    return statsSource.length;
+  }, [statsSource]);
 
   // =========================================================
   // PENDING LEAVES
@@ -411,6 +445,14 @@ const Leaves = () => {
                 ...item,
                 status: 'approved',
               }
+            : item
+        )
+      );
+
+      setMyLeaves((current) =>
+        current.map((item) =>
+          String(getId(item)) === String(leaveId)
+            ? { ...item, status: 'approved' }
             : item
         )
       );
@@ -506,6 +548,14 @@ const Leaves = () => {
                 status: 'rejected',
                 rejectionReason: reason,
               }
+            : item
+        )
+      );
+
+      setMyLeaves((current) =>
+        current.map((item) =>
+          String(getId(item)) === String(leaveId)
+            ? { ...item, status: 'rejected', rejectionReason: reason }
             : item
         )
       );
@@ -623,7 +673,7 @@ const Leaves = () => {
               color: 'var(--text-main)',
             }}
           >
-            {t('leaves') || 'Leaves'} Management
+            {canManage ? `${t('leaves') || 'Leaves'} Management` : 'My Leaves'}
           </h1>
 
           <p
@@ -634,7 +684,9 @@ const Leaves = () => {
               fontWeight: 600,
             }}
           >
-            Review and manage employee time-off requests.
+            {canManage
+              ? 'Your own leave status, and employee requests to review.'
+              : 'Apply for leave and see the status of your requests.'}
           </p>
         </div>
 
@@ -774,7 +826,7 @@ const Leaves = () => {
         />
 
         <StatCard
-          title="Active"
+          title={canManage ? 'Active' : 'Approved'}
           count={activeCount}
           background="#ecfdf5"
           color="#059669"
@@ -790,7 +842,223 @@ const Leaves = () => {
         />
       </div>
 
-      {/* TABLE */}
+      {/* MY LEAVE REQUESTS (everyone sees their own, with the decision) */}
+
+      <div
+        data-testid="my-leaves"
+        style={{
+          background: 'var(--bg-surface)',
+          borderRadius: '22px',
+          border: '1px solid var(--border-main)',
+          overflow: 'hidden',
+          marginBottom: '28px',
+        }}
+      >
+        <div
+          style={{
+            padding: '22px 24px',
+            borderBottom: '1px solid var(--border-main)',
+          }}
+        >
+          <h2
+            style={{
+              margin: 0,
+              color: 'var(--text-main)',
+              fontSize: '19px',
+              fontWeight: 900,
+            }}
+          >
+            My Leave Requests
+          </h2>
+
+          <p
+            style={{
+              margin: '5px 0 0',
+              color: 'var(--text-muted)',
+              fontSize: '13px',
+              fontWeight: 600,
+            }}
+          >
+            The leaves you applied for and their current status.
+          </p>
+        </div>
+
+        <div style={{ width: '100%', overflowX: 'auto' }}>
+          <table
+            style={{
+              width: '100%',
+              minWidth: '820px',
+              borderCollapse: 'collapse',
+              textAlign: isRTL ? 'right' : 'left',
+            }}
+          >
+            <thead>
+              <tr
+                style={{
+                  background: 'var(--bg-body)',
+                  borderBottom: '1px solid var(--border-main)',
+                }}
+              >
+                <th style={headerStyle}>Leave Type</th>
+                <th style={headerStyle}>Duration</th>
+                <th style={headerStyle}>Applied On</th>
+                <th style={headerStyle}>Status</th>
+                <th style={headerStyle}>Details</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {!loading &&
+                myLeaves.map((leave) => {
+                  const statusConfig = getStatusConfig(leave.status);
+                  const StatusIcon = statusConfig.icon;
+                  const days = calculateDays(leave);
+                  const status = normalizeStatus(leave.status);
+
+                  return (
+                    <tr
+                      key={getId(leave)}
+                      style={{ borderBottom: '1px solid var(--border-main)' }}
+                    >
+                      <td style={cellStyle}>
+                        <div
+                          style={{
+                            color: 'var(--text-main)',
+                            fontSize: '14px',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {LEAVE_TYPE_LABELS[leave.type] || leave.type || 'N/A'}
+                        </div>
+
+                        {leave.reason && (
+                          <div
+                            title={leave.reason}
+                            style={{
+                              marginTop: '5px',
+                              maxWidth: '220px',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              color: 'var(--text-muted)',
+                              fontSize: '12px',
+                            }}
+                          >
+                            {leave.reason}
+                          </div>
+                        )}
+                      </td>
+
+                      <td style={cellStyle}>
+                        <div
+                          style={{
+                            color: 'var(--text-main)',
+                            fontSize: '14px',
+                            fontWeight: 800,
+                          }}
+                        >
+                          {formatDate(leave.startDate)} → {formatDate(leave.endDate)}
+                        </div>
+
+                        <div
+                          style={{
+                            marginTop: '5px',
+                            color: 'var(--text-muted)',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {days} day{days === 1 ? '' : 's'}
+                        </div>
+                      </td>
+
+                      <td
+                        style={{
+                          ...cellStyle,
+                          color: 'var(--text-main)',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {formatDate(leave.createdAt)}
+                      </td>
+
+                      <td style={cellStyle}>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '7px 12px',
+                            borderRadius: '9px',
+                            background: statusConfig.background,
+                            color: statusConfig.color,
+                            fontSize: '12px',
+                            fontWeight: 900,
+                          }}
+                        >
+                          <StatusIcon size={14} />
+                          {statusConfig.label}
+                        </span>
+                      </td>
+
+                      <td
+                        style={{
+                          ...cellStyle,
+                          color: status === 'rejected' ? '#dc2626' : 'var(--text-muted)',
+                          fontSize: '13px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {status === 'rejected' && (leave.rejectionReason || 'Leave request rejected.')}
+                        {status === 'approved' && 'Your leave is approved.'}
+                        {status === 'pending' && 'Waiting for approval.'}
+                      </td>
+                    </tr>
+                  );
+                })}
+
+              {!loading && myLeaves.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    style={{
+                      padding: '40px 20px',
+                      textAlign: 'center',
+                      color: 'var(--text-muted)',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    You have not applied for any leave yet.
+                  </td>
+                </tr>
+              )}
+
+              {loading && (
+                <tr>
+                  <td
+                    colSpan={5}
+                    style={{
+                      padding: '40px 20px',
+                      textAlign: 'center',
+                      color: 'var(--text-muted)',
+                      fontSize: '14px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    Loading your leave requests...
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* TABLE (approvers only: the server refuses the full list for other roles) */}
+
+      {canManage && (
 
       <div
         style={{
@@ -1305,6 +1573,8 @@ const Leaves = () => {
           </table>
         </div>
       </div>
+
+      )}
 
       {/* REJECT MODAL */}
 

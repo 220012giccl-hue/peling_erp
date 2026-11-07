@@ -19,6 +19,8 @@ const full = [
   { model: Warehouse, attributes: ['code', 'name'] }, { model: User, as: 'Issuer', attributes: ['name'] }, { model: User, as: 'Verifier', attributes: ['name'] },
 ];
 
+const byLine = [{ model: GatePassItem, as: 'Items' }, 'lineNo', 'ASC'];
+
 router.get('/', permit.any(['gatepass.view', 'report.gatepass']), handle(async (req) => {
   const where = scopeWhere(req);
   for (const f of ['status', 'direction', 'type']) if (req.query[f]) where[f] = req.query[f];
@@ -26,19 +28,19 @@ router.get('/', permit.any(['gatepass.view', 'report.gatepass']), handle(async (
   if (req.query.from || req.query.to) {
     where.issuedAt = { ...(req.query.from ? { [Op.gte]: new Date(req.query.from) } : {}), ...(req.query.to ? { [Op.lte]: new Date(`${req.query.to}T23:59:59`) } : {}) };
   }
-  return GatePass.findAll({ where, include: full, order: [['issuedAt', 'DESC']], ...page(req, 500) });
+  return GatePass.findAll({ where, include: full, order: [['issuedAt', 'DESC'], byLine], ...page(req, 500) });
 }));
 
 // Gate screen: scan QR token or type the pass number.
 router.get('/lookup/:code', permit('gatepass.view'), handle(async (req) => {
   const code = req.params.code.trim();
-  const gp = await GatePass.findOne({ where: { ...scopeWhere(req), [Op.or]: [{ qrToken: code }, { docNo: code }, { refNo: code }] }, include: full, order: [['issuedAt', 'DESC']] });
+  const gp = await GatePass.findOne({ where: { ...scopeWhere(req), [Op.or]: [{ qrToken: code }, { docNo: code }, { refNo: code }] }, include: full, order: [['issuedAt', 'DESC'], byLine] });
   if (!gp) throw fail('Gate pass not found in this warehouse', 404);
   return gp;
 }));
 
 router.get('/:id', permit('gatepass.view'), handle(async (req) => {
-  const gp = await GatePass.findByPk(req.params.id, { include: full });
+  const gp = await GatePass.findByPk(req.params.id, { include: full, order: [byLine] });
   if (!gp) throw fail('Gate pass not found', 404);
   return gp;
 }));

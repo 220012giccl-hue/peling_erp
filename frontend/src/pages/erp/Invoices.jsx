@@ -1,6 +1,6 @@
 // Invoices: list, detail, print, wholesale dispatch (gate pass), cancel, sale return.
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Printer } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
@@ -10,6 +10,7 @@ import { Table, Tabs, useLoad, money, qtyFmt, dateTimeFmt, Status } from '../../
 const Invoices = () => {
   const { can } = useAuth();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('invoices');
   const [filters, setFilters] = useState({ saleType: '', paymentStatus: '', search: '', from: '', to: '' });
   const list = useLoad(() => erp.get('/selling/invoices', Object.fromEntries(Object.entries(filters).filter(([, v]) => v))).then(r => r.data), [JSON.stringify(filters)]);
@@ -28,7 +29,10 @@ const Invoices = () => {
   const d = inv.data;
 
   return (
-    <Page title="Invoices" subtitle="Credit invoices count as revenue only when payment is received and posted.">
+    <Page title="Invoices" subtitle="Credit invoices count as revenue only when payment is received and posted." actions={<>
+      {can('sale.retail.create') && <Button variant="ghost" onClick={() => navigate('/pos')}>New retail invoice</Button>}
+      {can('sale.wholesale.create') && <Button onClick={() => navigate('/wholesale')}>New wholesale invoice</Button>}
+    </>}>
       <Tabs value={tab} onChange={setTab} tabs={[{ key: 'invoices', label: 'Invoices' }, { key: 'returns', label: 'Sale returns' }]} />
       {msg && !openId && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
       {tab === 'invoices' && (

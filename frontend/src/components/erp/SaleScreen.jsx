@@ -2,12 +2,13 @@
 // Prices and totals come from the server preview; the server checks limits again on save.
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Trash2, PauseCircle, PlayCircle, Printer } from 'lucide-react';
+import { Trash2, PauseCircle, PlayCircle, Printer, UserPlus } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Button, Field, Modal, Notice, inputStyle, card, errMsg, Badge } from '../ui';
 import { ItemPicker, unitsOf, money, qtyFmt, ApprovalPrompt, approvalKey, NeedWarehouse, useLoad } from './common';
 import { tableKeyNav } from './keynav';
+import NewCustomerModal from './NewCustomerModal';
 
 const SaleScreen = ({ saleType }) => {
   const { can, warehouseId } = useAuth();
@@ -17,6 +18,7 @@ const SaleScreen = ({ saleType }) => {
   const [customerQuery, setCustomerQuery] = useState('');
   const [customers, setCustomers] = useState([]);
   const [custHi, setCustHi] = useState(0);
+  const [newCustomerOpen, setNewCustomerOpen] = useState(false);
   useEffect(() => { setCustHi(0); }, [customers]);
   const [lines, setLines] = useState([]);
   const [preview, setPreview] = useState(null);
@@ -136,7 +138,7 @@ const SaleScreen = ({ saleType }) => {
                         {Number(customer.creditLimit) > 0 && ` / limit ${money(customer.creditLimit)}`}</span>
                       <Button variant="ghost" style={{ padding: '4px 10px' }} onClick={() => setCustomer(null)}>Change</Button>
                     </div>
-                  : <input placeholder={retail ? 'Walk-in customer (or search a registered customer)' : 'Search wholesale customer (required)'} style={inputStyle}
+                  : <div style={{ display: 'flex', gap: 8 }}><input placeholder={retail ? 'Walk-in customer (or search a registered customer)' : 'Search wholesale customer (required)'} style={inputStyle}
                       value={customerQuery} onChange={e => setCustomerQuery(e.target.value)}
                       onKeyDown={e => {
                         if (!customers.length) return;
@@ -144,7 +146,7 @@ const SaleScreen = ({ saleType }) => {
                         else if (e.key === 'ArrowUp') { e.preventDefault(); setCustHi(h => Math.max(h - 1, 0)); }
                         else if (e.key === 'Enter') { e.preventDefault(); const c = customers[custHi]; if (c) { setCustomer(c); setCustomerQuery(''); setCustomers([]); } }
                         else if (e.key === 'Escape') { setCustomers([]); }
-                      }} />}
+                      }} />{can('customer.manage') && <Button variant="ghost" style={{ whiteSpace: 'nowrap' }} onClick={() => setNewCustomerOpen(true)}><UserPlus size={15} /> New customer</Button>}</div>}
                 {!customer && customers.length > 0 && (
                   <div style={{ position: 'absolute', zIndex: 20, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 10, maxHeight: 240, overflowY: 'auto' }}>
                     {customers.map((c, i) => <button key={c.id} tabIndex={-1} onMouseEnter={() => setCustHi(i)} onMouseDown={e => e.preventDefault()} onClick={() => { setCustomer(c); setCustomerQuery(''); setCustomers([]); }} style={{ display: 'block', width: '100%', textAlign: 'left', padding: 10, border: 'none', borderBottom: '1px solid var(--border-main)', background: i === custHi ? 'var(--theme-100)' : 'transparent', cursor: 'pointer', color: 'var(--text-main)' }}>
@@ -214,6 +216,9 @@ const SaleScreen = ({ saleType }) => {
           {!retail && !customer && <div style={{ fontSize: 12, color: '#b45309', fontWeight: 700 }}>Wholesale needs a registered customer.</div>}
         </div>
       </div>
+
+      <NewCustomerModal open={newCustomerOpen} defaultName={customerQuery} saleType={saleType} onClose={() => setNewCustomerOpen(false)}
+        onCreated={(c) => { setCustomer(c); setCustomerQuery(''); setCustomers([]); setNewCustomerOpen(false); }} />
 
       <ApprovalPrompt pending={pending} onClose={() => setPending(null)} onRetry={(p) => {
         const next = { ...approvals, [approvalKey[p.approvalType] || p.approvalType]: p.approvalId };

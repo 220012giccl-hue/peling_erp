@@ -219,7 +219,7 @@ async function createInvoice(req, body, transaction) {
     }
     costP += Math.round(l.qtyPcs * toP(unitCost));
     await InvoiceItem.create({
-      invoiceId: inv.id, saleOrderItemId: l.raw.saleOrderItemId || null, variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor,
+      invoiceId: inv.id, lineNo: priced.lines.indexOf(l) + 1, saleOrderItemId: l.raw.saleOrderItemId || null, variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor,
       qty: l.qty, qtyPcs: l.qtyPcs, priceType: saleType, listRate: l.listRate, rate: l.rate, priceSource: l.priceSource,
       discountPercent: l.discountPercent, discountAmount: fromP(l.m.discP), taxPercent: l.taxPercent, taxAmount: fromP(l.m.taxP),
       lineTotal: fromP(l.m.totalP), unitCost,

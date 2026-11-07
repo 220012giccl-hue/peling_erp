@@ -15,7 +15,7 @@ const Quotation = define('Quotation', 'quotations', {
 }, { indexes: docIndexes() });
 
 const QuotationItem = define('QuotationItem', 'quotation_items', {
-  quotationId: T.fk(), ...lineQty(),
+  quotationId: T.fk(), lineNo: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 }, ...lineQty(),
   rate: T.money(), discountPercent: T.pct(), taxPercent: T.pct(), taxAmount: T.money(), lineTotal: T.money(),
 }, { timestamps: false });
 
@@ -29,7 +29,7 @@ const SaleOrder = define('SaleOrder', 'sale_orders', {
 }, { indexes: docIndexes() });
 
 const SaleOrderItem = define('SaleOrderItem', 'sale_order_items', {
-  saleOrderId: T.fk(), ...lineQty(),
+  saleOrderId: T.fk(), lineNo: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 }, ...lineQty(),
   rate: T.money(), discountPercent: T.pct(), taxPercent: T.pct(), taxAmount: T.money(), lineTotal: T.money(),
   invoicedQtyPcs: T.qty(),
 }, { timestamps: false });
@@ -63,6 +63,7 @@ const Invoice = define('Invoice', 'invoices', {
 
 const InvoiceItem = define('InvoiceItem', 'invoice_items', {
   invoiceId: T.fk(),
+  lineNo: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
   saleOrderItemId: T.fk(true),
   ...lineQty(),
   priceType: T.enum(['retail', 'wholesale']),

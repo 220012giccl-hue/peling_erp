@@ -16,6 +16,7 @@ import {
 import Sidebar from './components/Sidebar';
 import NotificationCenter from './components/NotificationCenter';
 import TourProvider from './components/tour/Tour';
+import { isHiddenScreen } from './utils/features';
 
 // ======================================================
 // PAGES
@@ -188,6 +189,10 @@ function AppContent() {
         <Route path="/print/:docType/:id" element={<PrivateRoute><PrintDoc /></PrivateRoute>} />
       </Routes>
     );
+  }
+
+  if (isHiddenScreen(location.pathname)) {
+    return <Navigate to="/" replace />;
   }
 
   // ====================================================
