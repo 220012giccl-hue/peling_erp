@@ -218,7 +218,7 @@ async function main() {
   }
   // one return (1 pc walnut from r1, refund)
   const r1full = must(await api().get(`/api/selling/invoices/${r1.id}`).set(H(lhrHead, wh.LHR)), 'inv');
-  const ret = must(await api().post('/api/selling/returns').set(H(lhrHead, wh.LHR)).send({ invoiceId: r1.id, reason: 'colour did not match', refund: true, items: [{ invoiceItemId: r1full.Items[0].id, qty: 1, condition: 'good' }] }), 'return');
+  const ret = must(await api().post('/api/selling/returns').set(H(lhrHead, wh.LHR)).send({ invoiceId: r1.id, reason: 'colour did not match', refund: true, items: [{ invoiceItemId: r1full.Items.find(i => i.variantId === walnut10.id).id, qty: 1, condition: 'good' }] }), 'return');
   must(await api().post(`/api/selling/returns/${ret.id}/receive`).set(H(lhrHead, wh.LHR)).send({}), 'receive return');
   // a discount above the cashier's limit → waits in approvals (left pending for the demo)
   await api().post('/api/selling/invoices').set(H(cashier, wh.LHR)).send({ saleType: 'retail', items: [{ variantId: walnut10.id, unitId: walnut10.pcs, qty: 10, discountPercent: 8 }], payments: [{ method: 'cash', amount: 8740 }] });
@@ -228,7 +228,7 @@ async function main() {
   const salesman = T('faisal.sales@erp.local');
   const w1 = must(await api().post('/api/selling/invoices').set(H(hoHead, wh.HO)).send({ saleType: 'wholesale', customerId: cust['Ali Traders'], items: [{ variantId: walnut10.id, unitId: walnut10.box, qty: 10 }, { variantId: ceiling.id, unitId: ceiling.box, qty: 5 }] }), 'ws1');
   const w1full = must(await api().get(`/api/selling/invoices/${w1.id}`).set(H(hoHead, wh.HO)), 'ws1');
-  const gp1 = must(await api().post(`/api/selling/invoices/${w1.id}/dispatch`).set(H(store, wh.HO)).send({ items: [{ invoiceItemId: w1full.Items[0].id, qty: 10 }], vehicleNo: 'LEC-4521', driverName: 'Shafiq' }), 'dispatch ws1');
+  const gp1 = must(await api().post(`/api/selling/invoices/${w1.id}/dispatch`).set(H(store, wh.HO)).send({ items: [{ invoiceItemId: w1full.Items.find(i => i.variantId === walnut10.id).id, qty: 10 }], vehicleNo: 'LEC-4521', driverName: 'Shafiq' }), 'dispatch ws1');
   must(await api().post(`/api/gate-passes/${gp1.id}/verify`).set(H(hoGate, wh.HO)).send({}), 'verify ws1');
   must(await api().post('/api/selling/receipts').set(H(accounts, wh.HO)).send({ customerId: cust['Ali Traders'], amount: 50000, method: 'cash', allocations: [{ invoiceId: w1.id, amount: 50000 }] }), 'receipt ali');
   const w2 = must(await api().post('/api/selling/invoices').set(H(salesman, wh.LHR)).send({ saleType: 'wholesale', customerId: cust['Madina Decor'], items: [{ variantId: walnut10.id, unitId: walnut10.box, qty: 5 }, { variantId: lAngle.id, unitId: lAngle.box, qty: 2 }], payments: [{ method: 'cash', amount: 20000 }], extraCharges: 1500, extraChargeReason: 'Delivery' }), 'ws2');

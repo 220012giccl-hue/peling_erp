@@ -297,4 +297,8 @@ test('bulk import: customers (create + update) and items re-import updates price
   const newSize = items.body[0].Variants.find(v => v.sizeLabel === '8 ft × 8 in');
   expect(newSize).toBeTruthy();
   expect(await stockOf(ids.lhr, newSize.id)).toBe(24);
+  // The test database is shared by every test file: put back the list prices the other files rely on.
+  const box = await Unit.findOne({ where: { code: 'box' } });
+  expect((await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.lhr)).send({ unitId: ids.pcs, priceType: 'retail', price: 950 })).status).toBe(200);
+  expect((await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.lhr)).send({ unitId: box.id, priceType: 'wholesale', price: 8800 })).status).toBe(200);
 });

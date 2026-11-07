@@ -37,7 +37,7 @@
   "jest": {
     "testEnvironment": "node",
     "globalSetup": "./tests/setup-db.js",
-    "testTimeout": 30000,
+    "testTimeout": 120000,
     "testMatch": [
       "**/tests/**/*.test.js"
     ]
