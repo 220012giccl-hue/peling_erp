@@ -185,7 +185,8 @@ function start() {
           console.error(`[FATAL] Missing required database tables: ${missing.join(', ')}. Please run 'npm run db:setup'`);
           process.exit(1);
         }
-        server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+        // HOST=127.0.0.1 on a server behind Nginx, so the app is not reachable directly from the internet.
+        server.listen(PORT, process.env.HOST || undefined, () => console.log(`Server running on port ${PORT}`));
       });
     })
     .catch(err => {
