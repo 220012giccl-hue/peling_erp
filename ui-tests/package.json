@@ -1,0 +1,12 @@
+{
+  "name": "erp-ui-tests",
+  "private": true,
+  "description": "A-to-Z headless browser test of every ERP screen, button and flow (needs Google Chrome installed)",
+  "scripts": {
+    "reset": "bash reset.sh",
+    "test": "node full.js"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^24.0.0"
+  }
+}

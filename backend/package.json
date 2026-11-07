@@ -1,0 +1,45 @@
+{
+  "name": "erp-backend",
+  "version": "1.0.0",
+  "description": "Enterprise ERP API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "db:setup": "node scripts/db-setup.js",
+    "migrate": "node db/migrator.js up",
+    "migrate:status": "node db/migrator.js status",
+    "test": "jest --runInBand",
+    "stock:check": "node scripts/check-stock.js",
+    "db:backup": "node scripts/backup-db.js",
+    "seed:demo": "node scripts/seed-demo.js",
+    "seed:spread": "node scripts/spread-demo-dates.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.6.1",
+    "express": "^4.22.2",
+    "express-rate-limit": "^8.5.2",
+    "helmet": "^8.2.0",
+    "jsonwebtoken": "^9.0.2",
+    "mysql2": "^3.24.3",
+    "sequelize": "^6.35.0",
+    "socket.io": "^4.7.2",
+    "umzug": "^3.8.2",
+    "uuid": "^14.0.1"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "nodemon": "^3.0.1",
+    "supertest": "^7.1.4"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "globalSetup": "./tests/setup-db.js",
+    "testTimeout": 120000,
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ]
+  }
+}
