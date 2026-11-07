@@ -89,7 +89,7 @@ const Users = () => {
         </div>
 
         {/* Tab Bar */}
-        <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 16, padding: 6, width: 'fit-content', border: '1px solid var(--border-main)' }}>
+        <div data-tour="users-tabs" style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 16, padding: 6, width: 'fit-content', border: '1px solid var(--border-main)' }}>
           {tabs.map(tab => (
             <button key={tab} onClick={() => setActiveTab(tab)}
               style={{ padding: '10px 20px', borderRadius: 12, border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 14, transition: 'all 0.2s',

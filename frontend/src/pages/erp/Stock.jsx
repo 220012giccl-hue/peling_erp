@@ -57,7 +57,7 @@ const Stock = () => {
 
       {tab === 'stock' && (
         <>
-          <div style={{ display: 'flex', gap: 12, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div data-tour="stock-filter" style={{ display: 'flex', gap: 12, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
             <input placeholder="Filter item / size / SKU" style={{ ...inputStyle, maxWidth: 300 }} value={filter} onChange={e => setFilter(e.target.value)} />
             <label style={{ display: 'flex', gap: 6, fontWeight: 700, fontSize: 13 }}><input type="checkbox" checked={lowOnly} onChange={e => setLowOnly(e.target.checked)} /> Low stock only</label>
             {can('cost.view') && <span style={{ marginLeft: 'auto', fontWeight: 800 }}>Stock value: {money(totalValue)}</span>}

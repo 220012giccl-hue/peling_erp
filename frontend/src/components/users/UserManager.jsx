@@ -53,10 +53,10 @@ const UserManager = () => {
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 18, flexWrap: 'wrap' }}>
         <div style={{ position: 'relative' }}>
           <Search size={16} style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-          <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email, phone..."
+          <input data-tour="users-search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search name, email, phone..."
             style={{ ...inputStyle, paddingLeft: 40, width: 300 }} />
         </div>
-        {can('user.create') && <Button onClick={startCreate}><UserPlus size={16} /> Add user</Button>}
+        {can('user.create') && <Button data-tour="users-add" onClick={startCreate}><UserPlus size={16} /> Add user</Button>}
       </div>
       {error && !creating && <div style={{ marginBottom: 12 }}><Notice type="error">{error}</Notice></div>}
 

@@ -33,7 +33,7 @@ const Invoices = () => {
       {msg && !openId && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
       {tab === 'invoices' && (
         <>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          <div data-tour="inv-filters" style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
             <input placeholder="Invoice no." style={{ ...inputStyle, width: 180 }} value={filters.search} onChange={e => setFilters({ ...filters, search: e.target.value })} />
             <select style={{ ...inputStyle, width: 150 }} value={filters.saleType} onChange={e => setFilters({ ...filters, saleType: e.target.value })}><option value="">Retail + wholesale</option><option value="retail">Retail</option><option value="wholesale">Wholesale</option></select>
             <select style={{ ...inputStyle, width: 150 }} value={filters.paymentStatus} onChange={e => setFilters({ ...filters, paymentStatus: e.target.value })}><option value="">Any payment</option><option value="credit">Credit</option><option value="partly_paid">Partly paid</option><option value="paid">Paid</option></select>

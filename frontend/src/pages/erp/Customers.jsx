@@ -47,7 +47,7 @@ const Customers = () => {
 
       {tab === 'customers' && (
         <>
-          <input placeholder="Search name, shop, phone, code" style={{ ...inputStyle, maxWidth: 320, marginBottom: 12 }} value={search} onChange={e => setSearch(e.target.value)} />
+          <input data-tour="cust-search" placeholder="Search name, shop, phone, code" style={{ ...inputStyle, maxWidth: 320, marginBottom: 12 }} value={search} onChange={e => setSearch(e.target.value)} />
           <Table rows={list.data || []} columns={[
             { label: 'Code', key: 'code' }, { label: 'Name', render: r => <b>{r.name}</b> }, { label: 'Shop', key: 'shopName' }, { label: 'Phone', key: 'phone' },
             { label: 'Type', key: 'customerType' }, { label: 'Credit limit', align: 'right', render: r => money(r.creditLimit) }, { label: 'Days', render: r => r.creditDays || '' },

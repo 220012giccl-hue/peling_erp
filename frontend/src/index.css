@@ -108,3 +108,27 @@ table th { color: var(--text-muted); }
   .erp-page [style*="font-size: 26px"] { font-size: 20px !important; }
 }
 @media print { .erp-sidebar, .erp-topbar, .notif-bell, .orb-container { display: none !important; } .erp-main { margin: 0 !important; width: 100% !important; } }
+
+/* ---------- walk-in tutorial (components/tour) ---------- */
+.erp-tour-fab { position: fixed; right: 20px; bottom: 20px; z-index: 90; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px;
+  border: 1px solid var(--border-main); background: var(--bg-surface); color: var(--text-main); font-weight: 800; font-size: 13px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.12); font-family: 'Outfit', sans-serif; }
+.erp-tour-fab:hover { color: var(--theme-primary); border-color: var(--theme-primary); }
+.erp-tour { position: fixed; inset: 0; z-index: 1200; font-family: 'Outfit', sans-serif; }
+.erp-tour-block { position: absolute; inset: 0; }
+.erp-tour-dim { position: absolute; inset: 0; background: rgba(15,23,42,0.55); }
+.erp-tour-spot { position: fixed; border-radius: 14px; pointer-events: none; transition: top .25s ease, left .25s ease, width .25s ease, height .25s ease;
+  box-shadow: 0 0 0 3px var(--theme-primary), 0 0 0 9999px rgba(15,23,42,0.55); }
+.erp-tour-card { position: fixed; background: var(--bg-surface); color: var(--text-main); border: 1px solid var(--border-main); border-radius: 18px; padding: 16px 18px;
+  box-shadow: 0 24px 60px rgba(0,0,0,0.25); max-width: calc(100vw - 32px); box-sizing: border-box; }
+.erp-tour-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.erp-tour-count { font-size: 11px; font-weight: 800; color: var(--theme-primary); text-transform: uppercase; letter-spacing: .04em; }
+.erp-tour-x { border: none; background: transparent; color: var(--text-muted); cursor: pointer; padding: 2px; display: flex; }
+.erp-tour-title { font-size: 17px; font-weight: 900; margin-bottom: 6px; }
+.erp-tour-body { font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--text-main); }
+.erp-tour-tip { margin-top: 8px; font-size: 12px; font-weight: 600; line-height: 1.45; color: var(--text-muted); padding: 8px 10px; border-radius: 10px; background: rgba(var(--theme-primary-rgb),0.08); }
+.erp-tour-foot { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+.erp-tour-auto { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 700; color: var(--text-muted); cursor: pointer; }
+.erp-tour-btns { display: flex; gap: 6px; margin-left: auto; }
+.erp-tour-btn { padding: 8px 14px; border-radius: 10px; border: none; background: var(--btn-bg, #0f172a); color: var(--btn-text, #fff); font-weight: 800; font-size: 13px; cursor: pointer; font-family: inherit; }
+.erp-tour-btn.ghost { background: transparent; color: var(--text-muted); border: 1px solid var(--border-main); }
+@media print { .erp-tour, .erp-tour-fab { display: none !important; } }

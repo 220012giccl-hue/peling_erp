@@ -15,7 +15,7 @@ const passed = [];
 let browser;
 const note = (name, ok, extra = '') => { (ok ? passed : problems).push(`${ok ? 'OK ' : 'FAIL '}${name}${extra ? ' — ' + extra : ''}`); if (!ok) console.log('   FAIL', name, extra); };
 
-async function session(email, password, whCode) {
+async function session(email, password, whCode, { tours = false } = {}) {
   const ctx = await browser.createBrowserContext();
   const page = await ctx.newPage();
   page._ctx = ctx; page._email = email; page._opened = [];
@@ -25,6 +25,8 @@ async function session(email, password, whCode) {
   page.on('dialog', async d => { await d.accept(d.type() === 'prompt' ? 'test reason' : undefined); });
   try { await page._client().send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: OUT }); } catch (e) { problems.push(`[download setup] ${e.message}`); }
   await page.evaluateOnNewDocument(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+  // Walk-in tutorials open by themselves on first visit and block clicks; keep them off except in tourFlows.
+  if (!tours) await page.evaluateOnNewDocument(() => { try { localStorage.setItem('erp_tour_auto', 'off'); } catch (e) { /* ignore */ } });
   await page.goto(`${BASE}/login`, { waitUntil: 'load' });
   await page.type('input[autocomplete="username"]', email);
   await page.type('input[type="password"]', password);
@@ -41,7 +43,9 @@ async function session(email, password, whCode) {
   } else if (whCode === 'all') await page.evaluate(() => localStorage.setItem('erp_warehouse', 'all'));
   return page;
 }
-const go = async (page, p, wait = 1300) => { await page.goto(`${BASE}${p}`, { waitUntil: 'load' }); await sleep(wait); };
+// Fixed sleeps alone are flaky on a slow machine: also wait until the API calls a step started have answered.
+const settle = async (page) => { await page.waitForNetworkIdle({ idleTime: 300, timeout: 15000 }).catch(() => {}); await sleep(150); };
+const go = async (page, p, wait = 1300) => { await page.goto(`${BASE}${p}`, { waitUntil: 'load' }); await sleep(wait); await settle(page); };
 // Click the first button whose text matches (exact, or startsWith when loose) inside scope.
 async function click(page, text, { scope = '', loose = false, nth = 0, wait = 900 } = {}) {
   let ok = false;
@@ -58,6 +62,7 @@ async function click(page, text, { scope = '', loose = false, nth = 0, wait = 90
   }, text, scope, loose, nth);
   }
   await sleep(wait);
+  await settle(page);
   return ok;
 }
 // Click a button inside the first table row whose text matches rowRe.
@@ -73,6 +78,7 @@ async function clickInRow(page, rowRe, btn, wait = 1000) {
     }, rowRe.source, rowRe.flags, btn);
   }
   await sleep(wait);
+  await settle(page);
   return ok;
 }
 const countBtn = (page, t) => page.evaluate(t => [...document.querySelectorAll('button')].filter(b => b.innerText.trim() === t).length, t);
@@ -97,8 +103,8 @@ async function typeIn(page, selector, value, { clear = true, scope = '' } = {}) 
 }
 async function pickItem(page, q, { scope = '' } = {}) {
   await typeIn(page, 'input[placeholder^="Scan barcode"]', q, { scope });
-  await sleep(1300);
-  await page.keyboard.press('Enter'); await sleep(700);
+  await sleep(1300); await settle(page);
+  await page.keyboard.press('Enter'); await sleep(700); await settle(page);
 }
 async function selectByText(page, selector, match, { scope = '' } = {}) {
   const sel = scope ? `${scope} ${selector}` : selector;
@@ -261,7 +267,7 @@ async function ownerFlows() {
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['itemName', 'itemType', 'category', 'length', 'lengthUnit', 'width', 'widthUnit', 'packUnit', 'pcsPerPack', 'retailPiece', 'retailPack', 'wholesalePack', 'purchasePrice', 'minStock', 'stock_HO'],
     ['UI Import Panel', 'paneling', 'PVC Wall Panels', 10, 'ft', 8, 'in', 'box', 10, 900, 9000, 8500, 700, 10, 3]]), 'Items');
   const xf = path.join(OUT, 'ui-import.xlsx'); XLSX.writeFile(wb, xf);
-  const fileInput = await page.$('.erp-page input[type=file]'); await fileInput.uploadFile(xf); await sleep(2500);
+  const fileInput = await page.$('.erp-page input[type=file]'); await fileInput.uploadFile(xf); await sleep(2500); await settle(page);
   note('items: Excel import', await has(page, /Imported 1 new/), (await text(page)).match(/Imported[^\n]*/)?.[0]);
 
   // ---- Reports: every report, every "by", export, print, consistency check
@@ -666,6 +672,79 @@ async function lhrFlows() {
   for (const p of [cashier, sales, head, gate]) await p._ctx.close();
 }
 
+// Walk-in tutorial (components/tour): opens by itself once per screen, Next/Back/Skip/Done, keyboard, the Tour
+// button reopens it, the auto checkbox turns it off, and every screen with a tour shows the button and 2+ steps.
+const tourOpen = (page) => page.evaluate(() => !!document.querySelector('.erp-tour'));
+const tourStep = async (page) => { const m = /Step (\d+) of (\d+)/i.exec(await text(page, '.erp-tour-card').catch(() => '')); return m ? [Number(m[1]), Number(m[2])] : null; };
+const tourBtn = async (page, label) => { const ok = await page.evaluate(l => { const b = [...document.querySelectorAll('.erp-tour-btn')].find(b => b.innerText.trim() === l); if (!b) return false; b.click(); return true; }, label); await sleep(450); return ok; };
+async function tourFlows() {
+  const page = await session('owner@erp.local', 'Owner1234', 'LHR', { tours: true });
+  if (!page) return;
+  await page.evaluate(() => { Object.keys(localStorage).filter(k => k.startsWith('erp_tour')).forEach(k => localStorage.removeItem(k)); });
+  await go(page, '/', 3000);
+  note('tour: opens by itself on first dashboard visit', await tourOpen(page));
+  let st = await tourStep(page);
+  note('tour: starts at step 1 with 5+ steps (dashboard + orientation)', !!st && st[0] === 1 && st[1] >= 5, JSON.stringify(st));
+  await tourBtn(page, 'Next');
+  st = await tourStep(page);
+  note('tour: Next moves to step 2 with a spotlight', !!st && st[0] === 2 && await page.evaluate(() => !!document.querySelector('.erp-tour-spot')));
+  const inside = await page.evaluate(() => { const r = document.querySelector('.erp-tour-card').getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.top >= 0 && r.bottom <= window.innerHeight; });
+  note('tour: card stays inside the window', inside);
+  await page.keyboard.press('ArrowRight'); await sleep(450);
+  note('tour: right arrow moves forward', (await tourStep(page))?.[0] === 3);
+  await tourBtn(page, 'Back');
+  note('tour: Back moves back', (await tourStep(page))?.[0] === 2);
+  await shot(page, 'tour_dashboard');
+  for (let i = 0; i < 25 && await tourOpen(page); i++) { if (!(await tourBtn(page, 'Next'))) await tourBtn(page, 'Done'); }
+  note('tour: Done closes it', !(await tourOpen(page)));
+  const seen = await page.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('erp_tour_seen:')));
+  note('tour: dashboard + orientation remembered as seen', seen.some(k => k.endsWith(':dashboard')) && seen.some(k => k.endsWith(':orientation')), seen.join(' '));
+  await go(page, '/', 2500);
+  note('tour: does not open again on the dashboard', !(await tourOpen(page)));
+  note('tour: Tour button is shown', await page.evaluate(() => !!document.querySelector('[data-tour="tour-fab"]')));
+  await page.click('[data-tour="tour-fab"]'); await sleep(500);
+  note('tour: Tour button reopens it (without orientation)', (await tourOpen(page)) && (await tourStep(page))?.[1] < 10);
+  await page.keyboard.press('Escape'); await sleep(400);
+  note('tour: Escape closes it', !(await tourOpen(page)));
+  await page.click('[data-tour="tour-fab"]'); await sleep(500);
+  await tourBtn(page, 'Skip');
+  note('tour: Skip closes it', !(await tourOpen(page)));
+  // auto checkbox off → no auto tour on a new screen; on again → opens
+  await page.click('[data-tour="tour-fab"]'); await sleep(500);
+  await page.click('.erp-tour-auto input'); await sleep(200);
+  note('tour: auto checkbox stores off', (await page.evaluate(() => localStorage.getItem('erp_tour_auto'))) === 'off');
+  await page.keyboard.press('Escape'); await sleep(300);
+  await go(page, '/items', 2500);
+  note('tour: no auto tour when switched off (button still there)', !(await tourOpen(page)) && await page.evaluate(() => !!document.querySelector('[data-tour="tour-fab"]')));
+  await page.click('[data-tour="tour-fab"]'); await sleep(500);
+  await page.click('.erp-tour-auto input'); await sleep(200); await page.keyboard.press('Escape'); await sleep(300);
+  await go(page, '/stock', 3000);
+  note('tour: opens again on a new screen once switched back on', await tourOpen(page));
+  await page.keyboard.press('Escape'); await sleep(300);
+  // every screen with a tour: button present, 2+ steps, no JS error
+  const before = problems.length; const counts = [];
+  for (const r of ['/', '/pos', '/wholesale', '/invoices', '/customers', '/items', '/stock', '/purchases', '/transfers', '/gate', '/cash', '/approvals', '/business-reports', '/settings', '/warehouses', '/roles', '/users', '/hr', '/welcome']) {
+    await go(page, r, 1800);
+    if (new URL(page.url()).pathname !== r) { counts.push(`${r}:n/a`); continue; }
+    if (await tourOpen(page)) await page.keyboard.press('Escape'), await sleep(300);
+    const fab = await page.$('[data-tour="tour-fab"]');
+    if (!fab) { counts.push(`${r}:NO-BUTTON`); continue; }
+    await fab.click(); await sleep(600);
+    const s2 = await tourStep(page);
+    counts.push(`${r}:${s2 ? s2[1] : 0}`);
+    if (s2) { if (r === '/pos') await shot(page, 'tour_pos'); await page.keyboard.press('Escape'); await sleep(250); }
+  }
+  note('tour: every screen has a Tour button and 2+ steps, no errors', problems.length === before && counts.every(c => /:(n\/a|([2-9]|\d\d))$/.test(c)), counts.join(' '));
+  // phone width: card fits
+  await page.setViewport({ width: 390, height: 800 });
+  await go(page, '/pos', 1800);
+  if (await tourOpen(page)) await page.keyboard.press('Escape'), await sleep(300);
+  await page.click('[data-tour="tour-fab"]'); await sleep(500); await tourBtn(page, 'Next');
+  note('tour: phone width card fits and no horizontal scroll', await page.evaluate(() => { const r = document.querySelector('.erp-tour-card')?.getBoundingClientRect(); return !!r && r.left >= 0 && r.right <= 390 && document.documentElement.scrollWidth <= 392; }));
+  await shot(page, 'tour_phone');
+  await page._ctx.close();
+}
+
 async function smokeFlows() {
   // every other demo role opens each allowed page without JS/API errors; auditor sees cost; phone width
   const USERS = [['auditor@erp.local', 'Demo1234', 'all'], ['admin@erp.local', 'Admin1234', 'all'], ['tariq.head@erp.local', 'Demo1234', 'FSD'], ['zain.cashier@erp.local', 'Demo1234', 'FSD'], ['saeed.store@erp.local', 'Demo1234', 'FSD']];
@@ -684,7 +763,8 @@ async function smokeFlows() {
 (async () => {
   browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new' });
   const t0 = Date.now();
-  for (const fn of [ownerFlows, newUserFlow, hoFlows, lhrFlows, smokeFlows]) {
+  const only = process.env.ONLY; // ONLY=tourFlows node full.js → run one group while developing
+  for (const fn of [ownerFlows, newUserFlow, hoFlows, lhrFlows, tourFlows, smokeFlows].filter(f => !only || f.name === only)) {
     try { await fn(); } catch (e) { problems.push(`[crash ${fn.name}] ${e.message} ${(e.stack.split(String.fromCharCode(10))[1] || '')}`); }
   }
   try {

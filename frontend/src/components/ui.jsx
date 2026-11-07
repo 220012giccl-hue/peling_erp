@@ -15,12 +15,12 @@ export const card = {
 
 export const Page = ({ title, subtitle, actions, children }) => (
   <div className="erp-page">
-    <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 16, flexWrap: 'wrap' }}>
+    <header data-tour="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 16, flexWrap: 'wrap' }}>
       <div>
         <h1 style={{ fontSize: 30, fontWeight: 900, color: 'var(--text-main)', margin: 0 }}>{title}</h1>
         {subtitle && <p style={{ color: 'var(--text-muted)', fontWeight: 600, margin: '6px 0 0' }}>{subtitle}</p>}
       </div>
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{actions}</div>
+      <div data-tour="page-actions" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>{actions}</div>
     </header>
     {children}
   </div>

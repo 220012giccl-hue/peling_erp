@@ -111,7 +111,7 @@ const RolesPermissions = () => {
       )}>
       <div style={{ display: 'grid', gridTemplateColumns: '280px 1fr', gap: 20, alignItems: 'start' }}>
         {/* Role list */}
-        <div style={{ ...card, padding: 10 }}>
+        <div data-tour="roles-list" style={{ ...card, padding: 10 }}>
           {roles.map(r => (
             <button key={r.id} onClick={() => openRole(r.id)} style={{
               width: '100%', textAlign: 'left', padding: '10px 12px', borderRadius: 12, border: 'none', cursor: 'pointer', marginBottom: 2,
@@ -130,7 +130,7 @@ const RolesPermissions = () => {
 
         {/* Editor */}
         {role && (
-          <div style={card}>
+          <div data-tour="roles-editor" style={card}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

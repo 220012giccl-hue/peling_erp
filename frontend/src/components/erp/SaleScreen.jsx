@@ -113,12 +113,12 @@ const SaleScreen = ({ saleType }) => {
   return (
     <NeedWarehouse>
       {retail && (
-        <div style={{ ...card, padding: 12, marginBottom: 14, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div data-tour="pos-session" style={{ ...card, padding: 12, marginBottom: 14, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           {session.data
             ? <><Badge bg="#dcfce7" color="#15803d">Counter open</Badge><span style={{ fontSize: 13, fontWeight: 700 }}>Expected cash {money(session.data.expectedCash)}</span>
               {can('session.close') && <Button variant="ghost" style={{ padding: '6px 12px' }} onClick={() => setSessionForm({ mode: 'close', countedCash: '' })}>Day close</Button>}</>
             : can('session.open') && <><Badge>Counter closed</Badge><Button variant="ghost" style={{ padding: '6px 12px' }} onClick={() => setSessionForm({ mode: 'open', openingCash: '' })}>Open counter</Button></>}
-          <div style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          <div data-tour="pos-hold" style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
             <Button variant="ghost" style={{ padding: '6px 12px' }} disabled={!lines.length} onClick={() => save(true)}><PauseCircle size={15} /> Hold</Button>
             <Button variant="ghost" style={{ padding: '6px 12px' }} onClick={() => setHeldOpen(true)}><PlayCircle size={15} /> Held bills</Button>
           </div>
@@ -129,7 +129,7 @@ const SaleScreen = ({ saleType }) => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ ...card, padding: 14 }}>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 8 }}>
-              <div style={{ position: 'relative' }}>
+              <div data-tour="sale-customer" style={{ position: 'relative' }}>
                 {customer
                   ? <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'var(--bg-body)', borderRadius: 10 }}>
                       <span><b>{customer.name}</b> {customer.shopName && `· ${customer.shopName}`} · {customer.phone} · balance <b>{money(customer.balance)}</b>
@@ -156,7 +156,7 @@ const SaleScreen = ({ saleType }) => {
             </div>
           </div>
 
-          <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
+          <div data-tour="sale-lines" style={{ ...card, padding: 0, overflowX: 'auto' }}>
             <table onKeyDown={e => tableKeyNav(e, { onLastRow: () => searchRef.current?.focus() })} style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead><tr style={{ background: 'var(--bg-body)', color: 'var(--text-muted)', fontSize: 11, textAlign: 'left' }}>
                 <th style={{ padding: 10 }}>Item</th><th>Unit</th><th>Qty</th><th>Rate</th><th>Disc %</th><th style={{ textAlign: 'right', padding: 10 }}>Amount</th><th />
@@ -189,12 +189,13 @@ const SaleScreen = ({ saleType }) => {
           {error && <Notice type="error">{error}</Notice>}
         </div>
 
-        <div className="sale-summary" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div className="sale-summary" data-tour="sale-summary" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
           <Row label="Subtotal" value={money(preview?.totals?.subTotal)} />
           <Row label="Discount" value={`- ${money(preview?.totals?.discountTotal)}`} />
           <Row label="Tax" value={money(preview?.totals?.taxTotal)} />
           {!retail && <Field label="Extra charges (delivery etc.)"><input type="number" style={inputStyle} value={extraCharges} onChange={e => setExtraCharges(e.target.value)} /></Field>}
           <div style={{ fontSize: 30, fontWeight: 900, textAlign: 'right', color: 'var(--text-main)' }}>{money(total)}</div>
+          <div data-tour="sale-payment">
           <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Payment {retail ? '' : '(leave empty for credit)'}</div>
           {['cash', 'card', 'bank'].map(m => (
             <div key={m} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -203,10 +204,11 @@ const SaleScreen = ({ saleType }) => {
               {m === 'cash' && <Button variant="ghost" style={{ padding: '6px 10px' }} onClick={() => setPayments({ cash: String(total), card: '', bank: '' })}>Full</Button>}
             </div>
           ))}
+          </div>
           {change > 0 && <Row label="Change to return" value={money(change)} strong />}
           {credit > 0 && <Row label="On credit" value={money(credit)} strong />}
           <Field label="Notes"><input style={inputStyle} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
-          <Button disabled={!lines.length || saving || (!retail && !customer)} style={{ justifyContent: 'center', padding: 16, fontSize: 16 }} onClick={() => save(false)}>
+          <Button data-tour="sale-save" disabled={!lines.length || saving || (!retail && !customer)} style={{ justifyContent: 'center', padding: 16, fontSize: 16 }} onClick={() => save(false)}>
             {saving ? 'Saving...' : credit > 0 && !retail ? 'Save credit invoice' : 'Save & print'}
           </Button>
           {!retail && !customer && <div style={{ fontSize: 12, color: '#b45309', fontWeight: 700 }}>Wholesale needs a registered customer.</div>}

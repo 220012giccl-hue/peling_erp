@@ -39,7 +39,7 @@ const Gate = () => {
       <NeedWarehouse>
         {tab === 'gate' && (
           <div style={{ maxWidth: 640, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <form onSubmit={lookup} style={{ display: 'flex', gap: 10 }}>
+            <form data-tour="gate-scan" onSubmit={lookup} style={{ display: 'flex', gap: 10 }}>
               <div style={{ position: 'relative', flex: 1 }}>
                 <ScanLine size={20} style={{ position: 'absolute', left: 14, top: 16, color: 'var(--text-muted)' }} />
                 <input autoFocus placeholder="Scan QR or type pass / invoice number" style={{ ...inputStyle, padding: '16px 16px 16px 46px', fontSize: 18 }} value={code} onChange={e => setCode(e.target.value)} />
@@ -75,7 +75,7 @@ const Gate = () => {
         )}
         {tab === 'register' && (
           <>
-            <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+            <div data-tour="gate-register-actions" style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
               <select style={{ ...inputStyle, width: 240 }} value={filter} onChange={e => setFilter(e.target.value)}>
                 <option value="">All passes</option><option value="status:issued">Waiting at gate</option><option value="direction:out">Out</option><option value="direction:in">In</option><option value="overdueReturnable:1">Overdue returnables</option>
               </select>

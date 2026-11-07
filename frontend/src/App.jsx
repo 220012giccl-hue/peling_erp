@@ -15,6 +15,7 @@ import {
 
 import Sidebar from './components/Sidebar';
 import NotificationCenter from './components/NotificationCenter';
+import TourProvider from './components/tour/Tour';
 
 // ======================================================
 // PAGES
@@ -198,6 +199,7 @@ function AppContent() {
   // ====================================================
 
   return (
+    <TourProvider>
     <div
       className="
         flex
@@ -844,6 +846,7 @@ function AppContent() {
       </div>
 
     </div>
+    </TourProvider>
   );
 }
 

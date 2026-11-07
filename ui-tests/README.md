@@ -38,5 +38,7 @@ approves → continue, saved modal print buttons, open invoice, plain sale, new 
 close), cashier scope; wholesale (customer by keyboard, change, extra charges, credit invoice, quotation → print → order,
 new sale order, head confirm/invoice/cancel); invoices (filters, detail, dispatch gate pass, receive payment, sale return,
 print, receive goods, cancel invoice), gate verify → delivered, branch price add/remove, head sees only own warehouse,
-users and roles scope. Smoke: auditor/admin/FSD roles open every allowed page with no errors, auditor sees cost,
+users and roles scope. Tours: walk-in tutorial opens once per screen, Next/Back/Skip/Done/keys, Tour button, auto checkbox, every screen 2+ steps, phone width
+(`session(..., { tours: true })`; all other sessions set `erp_tour_auto=off` so the overlay never blocks a click).
+Smoke: auditor/admin/FSD roles open every allowed page with no errors, auditor sees cost,
 phone width (no horizontal scroll, drawer). Final: consistency check all good.

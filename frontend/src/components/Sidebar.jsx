@@ -92,7 +92,7 @@ const Sidebar = ({ open, onClose }) => {
       </div>
 
       {(access.warehouses?.length > 1 || access.canSeeAll) && (
-        <div style={{ padding: '0 8px', marginBottom: 16 }}>
+        <div data-tour="warehouse" style={{ padding: '0 8px', marginBottom: 16 }}>
           <div style={{ fontSize: 10, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 6 }}>Warehouse</div>
           <select value={warehouseId || ''} onChange={e => setWarehouse(e.target.value)}
             style={{ width: '100%', padding: '9px 10px', borderRadius: 10, border: '1px solid var(--border-main)', fontWeight: 700, fontSize: 13, background: 'var(--bg-body)', color: 'var(--text-main)' }}>
@@ -102,7 +102,7 @@ const Sidebar = ({ open, onClose }) => {
         </div>
       )}
 
-      <nav style={{ flex: 1, overflowY: 'auto', paddingRight: isRTL ? 0 : 4, paddingLeft: isRTL ? 4 : 0, scrollbarWidth: 'none' }}>
+      <nav data-tour="nav" style={{ flex: 1, overflowY: 'auto', paddingRight: isRTL ? 0 : 4, paddingLeft: isRTL ? 4 : 0, scrollbarWidth: 'none' }}>
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
           {filtered.map(item => (
             <li key={item.name}>
@@ -119,7 +119,7 @@ const Sidebar = ({ open, onClose }) => {
       </nav>
 
       <div style={{ borderTop: '1px solid var(--border-main)', paddingTop: 16, marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <button onClick={() => setShowAppearance(true)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, border: 'none', background: 'var(--bg-body)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800 }}>
+        <button data-tour="appearance" onClick={() => setShowAppearance(true)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, border: 'none', background: 'var(--bg-body)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800 }}>
           <Palette size={16} color="var(--theme-primary)" /> Appearance · {isDark ? 'Dark' : 'Light'}
         </button>
         <button onClick={toggleLanguage} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px', borderRadius: 12, border: 'none', background: 'var(--bg-body)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800 }}>

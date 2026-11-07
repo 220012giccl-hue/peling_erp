@@ -24,7 +24,7 @@ const BusinessSettings = () => {
     <Page title="Business settings" subtitle="Name and tax numbers printed on invoices, sales tax rates and printer layouts.">
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: 18 }}>
-        <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div data-tour="set-profile" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <b>Business profile</b>
           {['name', 'legalName', 'ntn', 'strn', 'phone', 'email', 'address', 'logoUrl'].map(f => (
             <Field key={f} label={f === 'ntn' ? 'NTN' : f === 'strn' ? 'STRN' : f.replace(/([A-Z])/g, ' $1')}>
@@ -34,7 +34,7 @@ const BusinessSettings = () => {
           {editable && <Button onClick={() => run(() => erp.put('/business/profile', p), 'Profile saved')}>Save profile</Button>}
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div data-tour="set-tax" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <b>Sales tax rates</b>
             <Table rows={taxes.data || []} columns={[{ label: 'Name', key: 'name' }, { label: '%', render: r => Number(r.percent) }, { label: 'Default', render: r => (r.isDefault ? 'yes' : '') }]} />
             {editable && (
@@ -45,7 +45,7 @@ const BusinessSettings = () => {
               </div>
             )}
           </div>
-          <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div data-tour="set-print" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <b>My printer layouts</b>
             <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Thermal 80mm for the counter, A5 for small bills and gate passes, A4 for full invoices.</div>
             {DOCS.map(([docType, label]) => {
@@ -61,7 +61,7 @@ const BusinessSettings = () => {
             })}
           </div>
           {editable && settings.data && (
-            <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div data-tour="set-options" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <b>Options</b>
               <label style={{ fontWeight: 700 }}><input type="checkbox" checked={!!settings.data['invoice.showSqft']} onChange={e => run(() => erp.put('/business/settings', { values: { 'invoice.showSqft': e.target.checked } }), 'Saved')} /> Show sq ft on invoices</label>
               <Field label="Invoice footer"><input style={inputStyle} defaultValue={settings.data['invoice.footer']} onBlur={e => run(() => erp.put('/business/settings', { values: { 'invoice.footer': e.target.value } }), 'Saved')} /></Field>

@@ -170,7 +170,7 @@ const Items = () => {
 
       {tab === 'items' && (
         <>
-          <div style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
+          <div data-tour="items-search" style={{ display: 'flex', gap: 10, marginBottom: 14 }}>
             <input placeholder="Search name, code, design..." style={{ ...inputStyle, maxWidth: 320 }} value={search} onChange={e => setSearch(e.target.value)} />
             <select style={{ ...inputStyle, maxWidth: 180 }} value={itemType} onChange={e => setItemType(e.target.value)}>
               <option value="">All types</option><option value="paneling">Paneling</option><option value="hardware">Hardware</option>

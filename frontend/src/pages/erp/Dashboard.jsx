@@ -43,7 +43,7 @@ const ErpDashboard = () => {
       {d.error && <Notice type="error">{d.error}</Notice>}
       {d.data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
+          <div data-tour="dash-tiles" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 14 }}>
             <Tile label="Revenue received" value={money(t.revenueReceived)} sub={`Today ${money(t.revenueToday)} · retail ${money(t.retailReceived)} · wholesale ${money(t.wholesaleReceived)}`} />
             <Tile label="Sales booked" value={money(t.salesBooked)} sub={`Today ${money(t.salesBookedToday)} · retail ${money(t.retailBooked)} · wholesale ${money(t.wholesaleBooked)}`} />
             <Tile label="Credit outstanding" value={money(t.creditOutstanding)} sub="Invoices not yet paid" />
@@ -55,14 +55,14 @@ const ErpDashboard = () => {
             <Tile label="Cash / bank" value={money(t.cash)} sub={`Bank ${money(t.bank)}`} />
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
+          <div data-tour="dash-alerts" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
             <Alert icon={<ClipboardCheck size={18} />} label="Waiting approvals" count={d.data.counts.pendingApprovals} to="/approvals" />
             <Alert icon={<DoorOpen size={18} />} label="Passes at the gate" count={d.data.counts.pendingGatePasses} to="/gate" />
             <Alert icon={<Truck size={18} />} label="Transfers on the road" count={d.data.counts.inTransit} to="/transfers" />
             <Alert icon={<AlertTriangle size={18} />} label="Overdue returnables" count={d.data.counts.overdueReturnables} to="/gate" />
           </div>
 
-          <div style={{ ...card }}>
+          <div data-tour="dash-chart" style={{ ...card }}>
             <div style={{ fontWeight: 900, marginBottom: 10 }}>Money received per day</div>
             {d.data.daily.length === 0 ? <div style={{ color: 'var(--text-muted)' }}>No receipts in this period</div> : (
               <ResponsiveContainer width="100%" height={220}>
@@ -78,8 +78,8 @@ const ErpDashboard = () => {
           </div>
 
           {d.data.byWarehouse.length > 1 && (
-            <>
-              <div style={{ fontWeight: 900 }}>Warehouse comparison</div>
+            <div data-tour="dash-compare">
+              <div style={{ fontWeight: 900, marginBottom: 8 }}>Warehouse comparison</div>
               <Table rows={d.data.byWarehouse} rowKey="warehouse" columns={[
                 { label: 'Warehouse', render: r => <b>{r.warehouse.name}</b> },
                 { label: 'Received', align: 'right', render: r => money(r.revenueReceived) }, { label: 'Booked', align: 'right', render: r => money(r.salesBooked) },
@@ -89,10 +89,10 @@ const ErpDashboard = () => {
                 ...(showCost ? [{ label: 'Stock value', align: 'right', render: r => money(r.stockValue) }] : []),
                 { label: 'Cash', align: 'right', render: r => money(r.cash) }, { label: 'Low stock', align: 'right', render: r => r.lowStock },
               ]} />
-            </>
+            </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
+          <div data-tour="dash-top" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 14 }}>
             <div><div style={{ fontWeight: 900, marginBottom: 8 }}>Top items</div>
               <Table rows={d.data.topProducts} rowKey="name" columns={[{ label: 'Item', render: r => `${r.name} · ${r.sizeLabel}` }, { label: 'Pcs', align: 'right', render: r => qtyFmt(r.qtyPcs) }, { label: 'Sales', align: 'right', render: r => money(r.total) }]} /></div>
             <div><div style={{ fontWeight: 900, marginBottom: 8 }}>Top customers</div>

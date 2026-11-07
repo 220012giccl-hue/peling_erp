@@ -106,7 +106,7 @@ const ErpReports = () => {
   return (
     <Page title="Reports" subtitle="Warehouse comes from the sidebar (owner/admin can pick All). Every total is a sum of saved entries."
       actions={<>
-        <select style={{ ...inputStyle, width: 300 }} value={key} onChange={e => { setKey(e.target.value); setBy(''); }}>
+        <select data-tour="rep-pick" style={{ ...inputStyle, width: 300 }} value={key} onChange={e => { setKey(e.target.value); setBy(''); }}>
           {groups.map(g => <optgroup key={g.label} label={g.label}>{g.items.map(r => <option key={r.key} value={r.key}>{r.label}</option>)}</optgroup>)}
         </select>
         {rep?.by && <select style={{ ...inputStyle, width: 150 }} value={by || rep.by[0]} onChange={e => setBy(e.target.value)}>{rep.by.map(b => <option key={b} value={b}>by {b}</option>)}</select>}

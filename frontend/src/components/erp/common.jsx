@@ -27,7 +27,7 @@ export function useLoad(fn, deps = []) {
 }
 
 export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey = 'id' }) => (
-  <div style={{ ...card, padding: 0, overflowX: 'auto' }}>
+  <div data-tour="table" style={{ ...card, padding: 0, overflowX: 'auto' }}>
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
         <tr style={{ background: 'var(--bg-body)' }}>
@@ -49,7 +49,7 @@ export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey
 );
 
 export const Tabs = ({ tabs, value, onChange }) => (
-  <div style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 14, padding: 5, width: 'fit-content', border: '1px solid var(--border-main)', marginBottom: 18, flexWrap: 'wrap' }}>
+  <div data-tour="tabs" style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 14, padding: 5, width: 'fit-content', border: '1px solid var(--border-main)', marginBottom: 18, flexWrap: 'wrap' }}>
     {tabs.filter(t => t.show !== false).map(t => (
       <button key={t.key} onClick={() => onChange(t.key)} style={{ padding: '9px 16px', borderRadius: 10, border: 'none', cursor: 'pointer', fontWeight: 800, fontSize: 13,
         background: value === t.key ? 'var(--btn-bg, #0f172a)' : 'transparent', color: value === t.key ? 'var(--btn-text, #fff)' : 'var(--text-muted)' }}>{t.label}</button>
@@ -111,7 +111,7 @@ export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item 
     }, 80);
   };
   return (
-    <div style={{ position: 'relative' }}>
+    <div data-tour="sale-search" style={{ position: 'relative' }}>
       <Search size={16} style={{ position: 'absolute', left: 12, top: 14, color: 'var(--text-muted)' }} />
       <input ref={inputRef} autoFocus={autoFocus} value={q} onChange={e => setQ(e.target.value)} placeholder={placeholder} style={{ ...inputStyle, paddingLeft: 36 }}
         onKeyDown={e => {

@@ -69,7 +69,7 @@ const Warehouses = () => {
       {msg && <div style={{ marginBottom: 16 }}><Notice type="success">{msg}</Notice></div>}
       {error && !editing && <div style={{ marginBottom: 16 }}><Notice type="error">{error}</Notice></div>}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 20 }}>
+      <div data-tour="wh-list" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: 20 }}>
         {list.map(w => (
           <div key={w.id} style={{ ...card, opacity: w.isActive ? 1 : 0.6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>

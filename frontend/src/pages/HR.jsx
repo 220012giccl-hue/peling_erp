@@ -75,7 +75,7 @@ const HR = () => {
         </button>
       </header>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 24, marginBottom: 40 }}>
+      <div data-tour="hr-stats" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 24, marginBottom: 40 }}>
         <StatBox title={t('totalStaff')} value={employees.length} icon={<Users size={24} />} color="var(--theme-primary)"
           subtitle={`${activeEmployees.length} ${t('active')}`} onClick={() => navigate('/employees')} />
           
@@ -91,7 +91,7 @@ const HR = () => {
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 32, marginBottom: 32 }}>
         {/* Department Breakdown */}
-        <div style={{ background: 'var(--bg-surface)', borderRadius: 24, border: '1px solid var(--border-main)', padding: 32 }}>
+        <div data-tour="hr-dept" style={{ background: 'var(--bg-surface)', borderRadius: 24, border: '1px solid var(--border-main)', padding: 32 }}>
           <h2 style={{ fontSize: 20, fontWeight: 900, color: 'var(--text-main)', marginBottom: 24 }}>Employees by Department</h2>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             {['Engineering', 'HR', 'Finance', 'Operations'].map(dept => {
@@ -113,7 +113,7 @@ const HR = () => {
         </div>
 
         {/* Action Center */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+        <div data-tour="hr-actions" style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
           <div style={{ background: '#0f172a', borderRadius: 24, padding: 32, color: 'white' }}>
             <h3 style={{ fontSize: 18, fontWeight: 900, marginBottom: 8 }}>Action Center</h3>
             <p style={{ opacity: 0.7, fontSize: 14, marginBottom: 24, fontWeight: 500 }}>Review pending approvals and requests.</p>
