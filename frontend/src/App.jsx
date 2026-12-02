@@ -14,6 +14,7 @@ import {
 } from 'framer-motion';
 
 import Sidebar from './components/Sidebar';
+import ThemeToggle from './components/ThemeToggle';
 import NotificationCenter from './components/NotificationCenter';
 import TourProvider from './components/tour/Tour';
 import { isHiddenScreen } from './utils/features';
@@ -51,6 +52,7 @@ import ErpDashboard from './pages/erp/Dashboard';
 import Items from './pages/erp/Items';
 import Stock from './pages/erp/Stock';
 import Purchases from './pages/erp/Purchases';
+import PurchaseOrderForm from './pages/erp/PurchaseOrderForm';
 import { RetailPOS, Wholesale } from './pages/erp/Sell';
 import Invoices from './pages/erp/Invoices';
 import ErpCustomers from './pages/erp/Customers';
@@ -61,6 +63,9 @@ import Approvals from './pages/erp/Approvals';
 import ErpReports from './pages/erp/ErpReports';
 import BusinessSettings from './pages/erp/BusinessSettings';
 import PrintDoc from './pages/erp/PrintDoc';
+import PrintStatement from './pages/erp/PrintStatement';
+import ErpCredit from './pages/erp/Credit';
+import ShopkeeperPasses from './pages/erp/ShopkeeperPasses';
 import Welcome from './pages/erp/Welcome';
 
 // ======================================================
@@ -186,6 +191,7 @@ function AppContent() {
   if (location.pathname.startsWith('/print/')) {
     return (
       <Routes>
+        <Route path="/print/statement/:id" element={<PrivateRoute><PrintStatement /></PrivateRoute>} />
         <Route path="/print/:docType/:id" element={<PrivateRoute><PrintDoc /></PrivateRoute>} />
       </Routes>
     );
@@ -242,7 +248,8 @@ function AppContent() {
 
       <div className="erp-topbar">
         <button onClick={() => setMenuOpen(true)} aria-label="Menu" style={{ width: 40, height: 40, borderRadius: 10, border: '1px solid var(--border-main)', background: 'var(--bg-surface)', color: 'var(--text-main)', fontSize: 20, cursor: 'pointer' }}>☰</button>
-        <span style={{ fontWeight: 900, color: 'var(--text-main)', fontSize: 15 }}>{user?.name}</span>
+        <ThemeToggle compact />
+        <span style={{ fontWeight: 900, color: 'var(--text-main)', fontSize: 15, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', paddingRight: 56 }}>{user?.name}</span>
       </div>
 
       {/* ==================================================
@@ -597,6 +604,16 @@ function AppContent() {
               ======================================== */}
 
               <Route
+                path="/credit"
+                element={
+                  <PrivateRoute perm="customer.view">
+                    <PageTransition>
+                      <ErpCredit />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
                 path="/customers"
                 element={
                   <PrivateRoute perm="customer.view">
@@ -649,6 +666,27 @@ function AppContent() {
                   <PrivateRoute perm={['stock.view', 'stock.viewAll']}>
                     <PageTransition>
                       <Stock />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+
+              <Route
+                path="/purchases/orders/new"
+                element={
+                  <PrivateRoute perm={['po.create']}>
+                    <PageTransition>
+                      <PurchaseOrderForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/purchases/orders/:id"
+                element={
+                  <PrivateRoute perm={['po.create']}>
+                    <PageTransition>
+                      <PurchaseOrderForm />
                     </PageTransition>
                   </PrivateRoute>
                 }
@@ -710,6 +748,17 @@ function AppContent() {
               />
 
               <Route
+                path="/delivery-passes"
+                element={
+                  <PrivateRoute perm="deliverypass.view">
+                    <PageTransition>
+                      <ShopkeeperPasses />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+
+              <Route
                 path="/gate"
                 element={
                   <PrivateRoute perm={['gatepass.view', 'report.gatepass']}>
@@ -723,7 +772,7 @@ function AppContent() {
               <Route
                 path="/cash"
                 element={
-                  <PrivateRoute perm={['cash.view', 'expense.create', 'expense.approve']}>
+                  <PrivateRoute perm={['cash.view', 'expense.create', 'expense.approve', 'spay.create']}>
                     <PageTransition>
                       <Cash />
                     </PageTransition>

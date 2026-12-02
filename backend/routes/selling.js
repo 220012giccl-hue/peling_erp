@@ -4,7 +4,7 @@ const express = require('express');
 const { Op, fn, col } = require('sequelize');
 const {
   Invoice, InvoiceItem, Quotation, QuotationItem, SaleOrder, SaleOrderItem, CustomerReceipt, ReceiptAllocation,
-  SaleReturn, SaleReturnItem, CounterSession, Customer, ProductVariant, Product, Unit, VariantUnit, GatePass, GatePassItem, Warehouse, User,
+  SaleReturn, SaleReturnItem, CounterSession, Customer, ProductVariant, Product, Unit, VariantUnit, GatePass, GatePassItem, Warehouse, User, CashAccount, CashBook,
 } = require('../models');
 const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
@@ -21,6 +21,9 @@ const auditService = require('../services/auditService');
 const docMath = require('../utils/docMath');
 const { handle, tx, fail, protect, scopeWhere, writeWarehouse, page } = require('../utils/http');
 const { round3, toP, fromP } = require('../utils/money');
+const dates = require('../utils/dates');
+const deliveryPassService = require('../services/deliveryPassService');
+const pricingService = require('../services/pricingService');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
@@ -35,11 +38,12 @@ const inScope = (req, doc) => !req.scope.warehouseIds || req.scope.warehouseIds.
 const byLine = (Model) => [{ model: Model, as: 'Items' }, 'lineNo', 'ASC'];
 
 // Live price/total preview for the sale screens (nothing saved).
-router.post('/preview', permit.any(SELL), handle(async (req) => {
+router.post('/preview', permit.any([...SELL, 'quotation.create', 'saleorder.create']), handle(async (req) => {
   const warehouseId = writeWarehouse(req);
   const saleType = req.body.saleType === 'wholesale' ? 'wholesale' : 'retail';
   return tx(async (t) => {
-    const priced = await salesService.priceLines({ user: req.user, warehouseId, saleType, items: (req.body.items || []).filter(i => Number(i.qty) > 0), approvals: req.body.approvals || {} }, t);
+    const quoted = req.body.quotationId ? (await salesService.openQuotation(req.body.quotationId, warehouseId, saleType, t)).quoted : undefined;
+    const priced = await salesService.priceLines({ user: req.user, warehouseId, saleType, items: (req.body.items || []).filter(i => Number(i.qty) > 0), approvals: req.body.approvals || {}, quoted }, t);
     const tot = docMath.totals(priced.lines.map(l => l.m), { extraChargesP: toP(req.body.extraCharges) });
     let creditNeeds = [];
     let creditWarnings = [];
@@ -55,7 +59,7 @@ router.post('/preview', permit.any(SELL), handle(async (req) => {
       lines: priced.lines.map(l => ({ variantId: l.raw.variantId, unitId: l.raw.unitId, qty: l.qty, qtyPcs: l.qtyPcs, listRate: l.listRate, rate: l.rate,
         priceSource: l.priceSource, discountPercent: l.discountPercent, discountAmount: fromP(l.m.discP), taxPercent: l.taxPercent,
         taxAmount: fromP(l.m.taxP), lineTotal: fromP(l.m.totalP), unitCost: l.avgCost })),
-      totals: { ...tot, grandP: undefined }, warnings: [...priced.warnings, ...creditWarnings], needs: [...priced.needs, ...creditNeeds],
+      totals: { ...tot, grandP: undefined }, warnings: [...priced.warnings, ...creditWarnings], needs: [...priced.needs, ...creditNeeds], blocks: priced.blocks,
     });
   });
 }));
@@ -68,9 +72,12 @@ router.get('/invoices', permit.any(['sale.view', 'sale.viewAll']), handle(async 
   for (const f of ['saleType', 'status', 'paymentStatus', 'deliveryStatus', 'customerId']) if (req.query[f]) where[f] = req.query[f];
   if (!req.query.status) where.status = { [Op.ne]: 'held' };
   if (req.query.from || req.query.to) {
-    where.invoiceDate = { ...(req.query.from ? { [Op.gte]: new Date(req.query.from) } : {}), ...(req.query.to ? { [Op.lte]: new Date(`${req.query.to}T23:59:59`) } : {}) };
+    where.invoiceDate = { ...(req.query.from ? { [Op.gte]: dates.dayStart(req.query.from) } : {}), ...(req.query.to ? { [Op.lte]: dates.dayEnd(req.query.to) } : {}) };
   }
-  if (req.query.search) where.docNo = { [Op.like]: `%${req.query.search}%` };
+  if (req.query.search) {
+    const s = { [Op.like]: `%${req.query.search}%` };
+    where[Op.or] = [{ docNo: s }, { customerName: s }, { customerPhone: s }];
+  }
   const { rows, count } = await Invoice.findAndCountAll({
     where, include: [{ model: Customer, attributes: ['id', 'name', 'phone', 'isWalkIn'] }, { model: Warehouse, attributes: ['code'] }],
     order: [['invoiceDate', 'DESC']], ...page(req),
@@ -91,17 +98,19 @@ router.get('/invoices/:id', permit.any(['sale.view', 'sale.viewAll']), handle(as
   const ids = req.scope.warehouseIds;
   if (ids && !ids.includes(inv.warehouseId)) throw fail('Invoice belongs to another warehouse', 403);
   const gatePasses = await GatePass.findAll({ where: { refType: 'invoice', refId: inv.id }, include: [{ model: GatePassItem, as: 'Items' }], order: [byLine(GatePassItem)] });
-  return protect(req, { ...inv.toJSON(), gatePasses });
+  const deliveryPasses = await GatePass.findAll({ where: { billedInvoiceId: inv.id }, attributes: ['id', 'docNo', 'issuedAt', 'totalAmount'], order: [['issuedAt', 'ASC']] });
+  return protect(req, { ...inv.toJSON(), gatePasses, deliveryPasses });
 }));
 
 // body: { saleType, customerId, items, payments:[{method, amount, cashAccountId}], extraCharges, extraChargeReason, notes,
-//         saleOrderId, sessionId, hold, approvals:{discount, belowCost, credit}, vehicle:{...} }
+//         saleOrderId, quotationId, sessionId, hold, approvals:{discount, belowCost, credit}, vehicle:{...} }
 router.post('/invoices', permit.any(SELL), handle(async (req) => {
   writeWarehouse(req);
   const result = await tx(async (t) => {
     const inv = await salesService.createInvoice(req, req.body, t);
-    // Retail: gate pass made with the bill (D10); the gate keeper scans the QR on the receipt.
-    if (inv.status === 'posted' && inv.saleType === 'retail') {
+    // Every saved invoice gets its gate pass at once (owner decision): the goods and quantities to take
+    // are printed with the bill, and the gate keeper scans the QR on it.
+    if (inv.status === 'posted') {
       const items = await InvoiceItem.findAll({ where: { invoiceId: inv.id }, order: [['lineNo', 'ASC']], transaction: t });
       const customer = await Customer.findByPk(inv.customerId, { transaction: t });
       await gatePassService.create({ warehouseId: inv.warehouseId, direction: 'out', type: 'sale', refType: 'invoice', refId: inv.id, refNo: inv.docNo,
@@ -110,7 +119,8 @@ router.post('/invoices', permit.any(SELL), handle(async (req) => {
     }
     await auditService.log(req, { module: 'sales', action: inv.status === 'held' ? 'HOLD' : 'INVOICE', recordType: 'invoice', recordId: inv.id,
       newValue: { docNo: inv.docNo, grandTotal: inv.grandTotal, saleType: inv.saleType } }, t);
-    return { id: inv.id, docNo: inv.docNo, status: inv.status, warnings: inv._warnings || [] };
+    const pass = inv.status === 'posted' ? await GatePass.findOne({ where: { refType: 'invoice', refId: inv.id }, attributes: ['id', 'docNo'], transaction: t }) : null;
+    return { id: inv.id, docNo: inv.docNo, status: inv.status, warnings: inv._warnings || [], gatePass: pass ? { id: pass.id, docNo: pass.docNo } : null };
   });
   return result;
 }));
@@ -140,8 +150,10 @@ router.post('/invoices/:id/cancel', permit('sale.cancel'), handle(async (req) =>
     const r = await CustomerReceipt.findByPk(a.receiptId, { transaction: t, lock: t.LOCK.UPDATE });
     if (r.status === 'posted') await salesService.reverseReceipt(r, `Invoice ${inv.docNo} cancelled`, req.user.id, t);
   }
+  // Goods on delivery passes are still with the shopkeeper: no stock comes back and the passes can be billed again.
+  const fromPasses = await deliveryPassService.releaseFromInvoice(inv, req.user.id, req.body.reason, t);
   for (const it of inv.Items) {
-    await stockService.moveIn({ warehouseId: inv.warehouseId, variantId: it.variantId, qty: Number(it.qtyPcs), unitCost: Number(it.unitCost),
+    if (!fromPasses) await stockService.moveIn({ warehouseId: inv.warehouseId, variantId: it.variantId, qty: Number(it.qtyPcs), unitCost: Number(it.unitCost),
       refType: 'sale_cancel', refId: inv.id, refNo: inv.docNo, userId: req.user.id }, t);
     if (it.saleOrderItemId) {
       const soi = await SaleOrderItem.findByPk(it.saleOrderItemId, { transaction: t });
@@ -152,6 +164,7 @@ router.post('/invoices/:id/cancel', permit('sale.cancel'), handle(async (req) =>
   await ledgerService.post({ partyType: 'customer', partyId: inv.customerId, warehouseId: inv.warehouseId, docType: 'sale_cancel', docId: inv.id,
     docNo: inv.docNo, credit: Number(inv.grandTotal), narration: `Cancelled: ${req.body.reason}` }, t);
   await GatePass.update({ status: 'cancelled' }, { where: { refType: 'invoice', refId: inv.id, status: 'issued' }, transaction: t });
+  if (inv.quotationId) await Quotation.update({ status: 'sent' }, { where: { id: inv.quotationId }, transaction: t }); // the quotation can be billed again
   await inv.update({ status: 'cancelled', cancelReason: req.body.reason, cancelledBy: req.user.id, cancelledAt: new Date(), dueAmount: 0 }, { transaction: t });
   await auditService.log(req, { module: 'sales', action: 'CANCEL', recordType: 'invoice', recordId: inv.id, newValue: { reason: req.body.reason } }, t);
   return inv;
@@ -185,18 +198,25 @@ router.post('/invoices/:id/dispatch', permit('gatepass.issue'), handle(async (re
 // ---------------- quotations ----------------
 async function saveQuoteOrOrder(req, kind, t) {
   const warehouseId = writeWarehouse(req);
-  const { customerId, notes } = req.body;
-  const customer = await Customer.findByPk(customerId, { transaction: t });
-  if (!customer || customer.isWalkIn) throw fail('Pick a registered customer');
-  const priced = await salesService.priceLines({ user: req.user, warehouseId, saleType: 'wholesale', items: (req.body.items || []).filter(i => Number(i.qty) > 0), approvals: req.body.approvals || {} }, t);
+  const { notes } = req.body;
+  // Only a retail quotation may be for a walk-in customer (name and phone are kept on it).
+  const saleType = kind === 'quotation' && req.body.saleType === 'retail' ? 'retail' : 'wholesale';
+  const customer = req.body.customerId ? await Customer.findByPk(req.body.customerId, { transaction: t }) : (saleType === 'retail' ? await salesService.walkIn(t) : null);
+  if (!customer || (customer.isWalkIn && saleType !== 'retail')) throw fail('Pick a registered customer');
+  const customerName = String(req.body.customerName || '').trim();
+  if (customer.isWalkIn && !customerName) throw fail('Write the customer name');
+  const customerId = customer.id;
+  const priced = await salesService.priceLines({ user: req.user, warehouseId, saleType, items: (req.body.items || []).filter(i => Number(i.qty) > 0), approvals: req.body.approvals || {} }, t);
   if (!priced.lines.length) throw fail('Add at least one item');
+  if (priced.blocks.length) throw fail(priced.blocks.join('; '));
   const tot = docMath.totals(priced.lines.map(l => l.m));
   const lineRows = priced.lines.map((l, index) => ({ lineNo: index + 1, variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor, qty: l.qty, qtyPcs: l.qtyPcs, rate: l.rate,
     discountPercent: l.discountPercent, taxPercent: l.taxPercent, taxAmount: fromP(l.m.taxP), lineTotal: fromP(l.m.totalP) }));
   const head = { warehouseId, customerId, notes, subTotal: tot.subTotal, discountTotal: tot.discountTotal, taxTotal: tot.taxTotal, grandTotal: tot.grandTotal,
     salesmanUserId: req.user.id, createdBy: req.user.id };
   if (kind === 'quotation') {
-    const q = await Quotation.create({ ...head, docNo: await sequenceService.next(warehouseId, 'QT', t), date: new Date(), validUntil: req.body.validUntil || null, status: 'sent' }, { transaction: t });
+    const q = await Quotation.create({ ...head, docNo: await sequenceService.next(warehouseId, 'QT', t), saleType, customerName: customer.isWalkIn ? customerName : null, customerPhone: customer.isWalkIn ? (req.body.customerPhone || null) : null,
+      date: new Date(), validUntil: req.body.validUntil || null, status: 'sent' }, { transaction: t });
     await QuotationItem.bulkCreate(lineRows.map(r => ({ ...r, quotationId: q.id })), { transaction: t });
     return q;
   }
@@ -209,7 +229,7 @@ async function saveQuoteOrOrder(req, kind, t) {
 }
 
 router.get('/quotations', permit.any(['quotation.create', 'sale.view']), handle(async (req) =>
-  Quotation.findAll({ where: scopeWhere(req), include: [safeCustomer, itemLines(QuotationItem)], order: [['createdAt', 'DESC'], byLine(QuotationItem)], ...page(req) })));
+  Quotation.findAll({ where: { ...scopeWhere(req), ...(['retail', 'wholesale'].includes(req.query.saleType) ? { saleType: req.query.saleType } : {}) }, include: [safeCustomer, itemLines(QuotationItem)], order: [['createdAt', 'DESC'], byLine(QuotationItem)], ...page(req) })));
 router.get('/quotations/:id', permit.any(['quotation.create', 'sale.view']), handle(async (req) => {
   const q = await Quotation.findByPk(req.params.id, { include: [safeCustomer, Warehouse, itemLines(QuotationItem)], order: [byLine(QuotationItem)] });
   if (!q) throw fail('Quotation not found', 404);
@@ -343,12 +363,53 @@ router.post('/returns', permit('sreturn.create'), handle(async (req) => tx(async
   return SaleReturn.findByPk(ret.id, { transaction: t });
 })));
 
+// A return without an invoice. Stock comes back when received; the customer's credit changes only if someone adjusts it.
+// body: { customerId?, customerName?, reason, refundBy?: 'cash'|'bank'|'card', items:[{ variantId, unitId, qty, rate?, condition }] }
+router.post('/returns/open', permit('sreturn.create'), handle(async (req) => tx(async (t) => {
+  const warehouseId = writeWarehouse(req);
+  const reason = String(req.body.reason || '').trim();
+  if (!reason) throw fail('Enter the reason for this return');
+  const refundBy = req.body.refundBy || null;
+  if (refundBy && !['cash', 'bank', 'card'].includes(refundBy)) throw fail('Refund by cash, bank or card');
+  const customer = req.body.customerId ? await Customer.findByPk(req.body.customerId, { transaction: t }) : await salesService.walkIn(t);
+  if (!customer) throw fail('Customer not found');
+  const eff = await permissionService.getEffective(req.user, warehouseId);
+  const wanted = (req.body.items || []).filter(i => Number(i.qty) > 0);
+  if (!wanted.length) throw fail('Pick items to return');
+  const saleType = customer.priceType === 'wholesale' && !customer.isWalkIn ? 'wholesale' : 'retail';
+  const rows = [];
+  let totalP = 0;
+  for (const w of wanted) {
+    const vu = await VariantUnit.findOne({ where: { variantId: w.variantId, unitId: w.unitId }, transaction: t });
+    if (!vu) throw fail('Unit not set up for an item');
+    const price = await pricingService.getPrice({ variantId: w.variantId, unitId: w.unitId, priceType: saleType, warehouseId }, t);
+    const typed = w.rate !== undefined && w.rate !== null && w.rate !== '';
+    if (typed && toP(w.rate) !== toP(price.price) && !eff.unlimited && !eff.permissions.has('sale.priceOverride')) throw fail('You cannot change the price on a line', 403);
+    const rate = typed ? Number(w.rate) : Number(price.price);
+    if (!(rate > 0)) throw fail('Set the rate of every item');
+    const qtyPcs = round3(Number(w.qty) * Number(vu.factor));
+    const lineP = Math.round(Number(w.qty) * toP(rate));
+    totalP += lineP;
+    const stock = await stockService.getRow(warehouseId, w.variantId, t);
+    const condition = w.condition || 'good';
+    rows.push({ variantId: w.variantId, unitId: w.unitId, factor: vu.factor, qty: w.qty, qtyPcs, rate, lineTotal: fromP(lineP), condition, restock: condition === 'good', unitCost: Number(stock?.avgCost || 0) });
+  }
+  const docNo = await sequenceService.next(warehouseId, 'SR', t);
+  const ret = await SaleReturn.create({ docNo, warehouseId, customerId: customer.id, invoiceId: null, customerName: req.body.customerName || null, returnDate: new Date(), reason,
+    totalAmount: fromP(totalP), refundMethod: refundBy, createdBy: req.user.id }, { transaction: t });
+  await SaleReturnItem.bulkCreate(rows.map(r => ({ ...r, saleReturnId: ret.id })), { transaction: t });
+  if (eff.permissions.has('sreturn.approve')) await approveSaleReturn(ret.id, req.user.id, t);
+  else await approvalService.request({ warehouseId, type: 'sale_return', refType: 'sale_return', refId: ret.id, requestedBy: req.user.id, amount: fromP(totalP), details: { docNo, invoice: 'Open return' } }, t);
+  await auditService.log(req, { module: 'sales', action: 'OPEN_RETURN', recordType: 'sale_return', recordId: ret.id, newValue: { docNo, total: fromP(totalP), refundBy } }, t);
+  return SaleReturn.findByPk(ret.id, { transaction: t });
+})));
+
 // Approve → inward gate pass for the goods coming back.
 async function approveSaleReturn(id, userId, t) {
   const ret = await SaleReturn.findByPk(id, { include: [{ model: SaleReturnItem, as: 'Items' }, Customer], transaction: t, lock: t.LOCK.UPDATE });
   if (!ret || ret.status !== 'pending_approval') throw fail('Return is not waiting for approval');
   const gp = await gatePassService.create({ warehouseId: ret.warehouseId, direction: 'in', type: 'sale_return', refType: 'sale_return', refId: ret.id, refNo: ret.docNo,
-    partyType: 'customer', partyId: ret.customerId, partyName: ret.Customer?.name, userId,
+    partyType: 'customer', partyId: ret.customerId, partyName: ret.customerName || ret.Customer?.name, userId,
     items: ret.Items.map(i => ({ variantId: i.variantId, unitId: i.unitId, factor: i.factor, qty: i.qty, qtyPcs: i.qtyPcs, refItemId: i.id })) }, t);
   await ret.update({ status: 'approved', approvedBy: userId, gatePassId: gp.id }, { transaction: t });
 }
@@ -358,6 +419,20 @@ router.post('/returns/:id/receive', permit.any(['sreturn.create', 'sreturn.appro
   const ret = await SaleReturn.findByPk(req.params.id, { include: [{ model: SaleReturnItem, as: 'Items' }], transaction: t, lock: t.LOCK.UPDATE });
   if (!ret || ret.status !== 'approved') throw fail('Return must be approved first');
   if (ret.warehouseId !== writeWarehouse(req)) throw fail('Return belongs to another warehouse');
+  if (!ret.invoiceId) {
+    for (const it of ret.Items) {
+      if (it.restock) await stockService.moveIn({ warehouseId: ret.warehouseId, variantId: it.variantId, qty: Number(it.qtyPcs), unitCost: Number(it.unitCost), refType: 'sale_return', refId: ret.id, refNo: ret.docNo, userId: req.user.id }, t);
+    }
+    if (ret.refundMethod) {
+      const account = await cashService.accountFor(ret.warehouseId, ret.refundMethod, t);
+      await cashService.post({ warehouseId: ret.warehouseId, cashAccountId: account.id, direction: 'out', amount: Number(ret.totalAmount), refType: 'refund', refId: ret.id, refNo: ret.docNo, narration: `Open return refund by ${ret.refundMethod}`, userId: req.user.id }, t);
+      await ret.update({ refundAmount: ret.totalAmount }, { transaction: t });
+    }
+    if (ret.gatePassId) await GatePass.update({ status: 'verified', verifiedBy: req.user.id, verifiedAt: new Date() }, { where: { id: ret.gatePassId, status: 'issued' }, transaction: t });
+    await ret.update({ status: 'received', receivedBy: req.user.id }, { transaction: t });
+    const refunded = ret.refundMethod ? Number(ret.totalAmount) : 0;
+    return { ...ret.toJSON(), message: refunded ? `Goods received back. Rs ${refunded.toLocaleString('en-PK', { maximumFractionDigits: 2 })} refunded by ${ret.refundMethod}.` : 'Goods received back.' };
+  }
   for (const it of ret.Items) {
     if (it.restock) {
       await stockService.moveIn({ warehouseId: ret.warehouseId, variantId: it.variantId, qty: Number(it.qtyPcs), unitCost: Number(it.unitCost),
@@ -372,7 +447,8 @@ router.post('/returns/:id/receive', permit.any(['sreturn.create', 'sreturn.appro
   // Invoice total stays as billed; the return is tracked separately.
   // due = grandTotal - returned - received + refunded  (checked daily by stockCheckService).
   const amtP = toP(ret.totalAmount);
-  const fromDueP = Math.min(amtP, toP(inv.dueAmount));
+  const dueBeforeP = toP(inv.dueAmount);
+  const fromDueP = Math.min(amtP, dueBeforeP);
   const refundP = amtP - fromDueP; // part that was already paid
   const returnedCostP = ret.Items.filter(i => i.restock).reduce((acc, i) => acc + Math.round(Number(i.qtyPcs) * toP(i.unitCost)), 0);
   let refundedP = toP(inv.refundedAmount);
@@ -390,14 +466,34 @@ router.post('/returns/:id/receive', permit.any(['sreturn.create', 'sreturn.appro
     dueAmount: fromP(Math.max(newDueP, 0)), paymentStatus: newDueP <= 0 ? 'paid' : (toP(inv.receivedAmount) > 0 ? 'partly_paid' : 'credit') }, { transaction: t });
   if (ret.gatePassId) await GatePass.update({ status: 'verified', verifiedBy: req.user.id, verifiedAt: new Date() }, { where: { id: ret.gatePassId, status: 'issued' }, transaction: t });
   await ret.update({ status: 'received', receivedBy: req.user.id }, { transaction: t });
-  return ret;
+  const refundedNow = ret.notes === 'refund' ? refundP : 0;
+  const settlement = { invoiceNo: inv.docNo, creditBefore: fromP(dueBeforeP), fromCredit: fromP(fromDueP), refunded: fromP(refundedNow),
+    creditAfter: inv.dueAmount, keptAsBalance: fromP(refundP - refundedNow) };
+  return { ...ret.toJSON(), settlement, message: returnMessage(settlement) };
 })));
 
+// The note shown after a return is received, e.g. how much was taken off the invoice's credit.
+function returnMessage(s) {
+  const rs = (v) => `Rs ${Number(v).toLocaleString('en-PK', { maximumFractionDigits: 2 })}`;
+  const parts = ['Goods received back.'];
+  if (Number(s.fromCredit) > 0) parts.push(`Invoice ${s.invoiceNo} had a credit of ${rs(s.creditBefore)}. ${rs(s.fromCredit)} was deducted from it. Credit left: ${rs(s.creditAfter)}.`);
+  if (Number(s.refunded) > 0) parts.push(`${rs(s.refunded)} refunded in cash.`);
+  if (Number(s.keptAsBalance) > 0) parts.push(`${rs(s.keptAsBalance)} kept as the customer's balance (no cash refund).`);
+  return parts.join(' ');
+}
+
 // ---------------- counter sessions / day close ----------------
+// Expected drawer cash = opening + every cash-in-hand entry this user made in the session window
+// (receipts they posted, minus refunds, expenses, supplier payments and reversals they paid out).
 async function expectedCash(session, t) {
-  const where = { warehouseId: session.warehouseId, createdBy: session.userId, method: 'cash', status: 'posted', postedAt: { [Op.gte]: session.openedAt, ...(session.closedAt ? { [Op.lte]: session.closedAt } : {}) } };
-  const row = await CustomerReceipt.findOne({ where, attributes: [[fn('SUM', col('amount')), 's']], raw: true, transaction: t });
-  return fromP(toP(session.openingCash) + toP(row?.s));
+  const accounts = await CashAccount.findAll({ where: { warehouseId: session.warehouseId, type: 'cash' }, attributes: ['id'], raw: true, transaction: t });
+  if (!accounts.length) return fromP(toP(session.openingCash));
+  const where = { warehouseId: session.warehouseId, cashAccountId: accounts.map(a => a.id), userId: session.userId,
+    entryDate: { [Op.gte]: session.openedAt, ...(session.closedAt ? { [Op.lte]: session.closedAt } : {}) } };
+  const rows = await CashBook.findAll({ where, attributes: ['direction', [fn('SUM', col('amount')), 's']], group: ['direction'], raw: true, transaction: t });
+  const inP = toP(rows.find(r => r.direction === 'in')?.s);
+  const outP = toP(rows.find(r => r.direction === 'out')?.s);
+  return fromP(toP(session.openingCash) + inP - outP);
 }
 
 router.get('/sessions/current', permit.any(['session.open', ...SELL]), handle(async (req) => {

@@ -1,14 +1,15 @@
 // Customers (retail + wholesale) with credit limit, statement, receipts and ageing.
 import React, { useState } from 'react';
 import { Plus, Upload, Download } from 'lucide-react';
-import { ExcelButtons } from '../../components/erp/xlsx';
+import { DataTools } from '../../components/erp/xlsx';
+import { CUSTOMER_COLUMNS, CUSTOMER_EXAMPLES, CUSTOMER_EXPORT } from '../../components/erp/dataColumns';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg } from '../../components/ui';
 import { Table, Tabs, useLoad, money, dateTimeFmt, Status, NeedWarehouse } from '../../components/erp/common';
 import PartyLedger from '../../components/erp/PartyLedger';
 
-const EMPTY = { name: '', shopName: '', phone: '', email: '', city: '', area: '', address: '', customerType: 'wholesale', priceType: 'wholesale', taxNo: '', creditLimit: '', creditDays: '', openingBalance: '' };
+const EMPTY = { name: '', shopName: '', phone: '', email: '', city: '', area: '', address: '', customerType: 'wholesale', priceType: 'wholesale', taxNo: '', creditLimit: '', creditDays: '', openingBalance: '', isDailyBilling: false };
 
 const Customers = () => {
   const { can } = useAuth();
@@ -36,9 +37,11 @@ const Customers = () => {
   return (
     <Page title="Customers & receipts" subtitle="Balances come from the ledger. A receipt counts as revenue when it is posted."
       actions={<>
-        {can('customer.manage') && <ExcelButtons name="customers" headers={['name', 'shopName', 'phone', 'email', 'city', 'area', 'address', 'customerType', 'taxNo', 'creditLimit', 'creditDays', 'openingBalance']}
-          example={['Ali Traders', 'Ali Traders Lahore', '0300-4111111', '', 'Lahore', 'Ichra', '', 'wholesale', '', 200000, 30, 0]}
-          rows={list.data} importUrl="/parties/customers/import" onDone={(r) => { setMsg({ type: r.errors.length ? 'warn' : 'success', text: `Imported: ${r.created} new, ${r.updated} updated. ${r.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}` }); list.reload(); }} />}
+        {tab === 'customers' && <DataTools name="customers" title="Customers" columns={CUSTOMER_COLUMNS} examples={CUSTOMER_EXAMPLES} exportColumns={CUSTOMER_EXPORT}
+          canImport={can('customer.manage')} importUrl="/parties/customers/import"
+          guide={'Enter one row per customer on the "Customers" sheet. Keep the column names in row 1. Opening balances are recorded in the branch selected at the time of import.'}
+          exportRows={() => erp.get('/parties/customers').then(r => r.data.map(c => ({ ...c, isDailyBilling: c.isDailyBilling ? 'yes' : 'no', creditLimit: Number(c.creditLimit) || 0, creditDays: Number(c.creditDays) || 0 })))}
+          onImported={() => list.reload()} />}
         {can('customer.manage') && <Button onClick={() => setForm({ ...EMPTY })}><Plus size={15} /> Customer</Button>}
         {can('receipt.create') && <NeedWarehouse><Button variant="theme" onClick={() => setReceipt({ customerId: '', amount: '', method: 'cash', reference: '' })}>Receive payment</Button></NeedWarehouse>}
       </>}>
@@ -87,6 +90,7 @@ const Customers = () => {
             <Field label="Price list"><select style={inputStyle} value={form.priceType} onChange={e => setForm({ ...form, priceType: e.target.value })}><option value="wholesale">Wholesale</option><option value="retail">Retail</option></select></Field>
             <Field label="Credit limit" hint={can('customer.creditLimit.edit') ? '0 = no credit' : 'You cannot change credit'}><input type="number" disabled={!can('customer.creditLimit.edit')} style={inputStyle} value={form.creditLimit} onChange={e => setForm({ ...form, creditLimit: e.target.value })} /></Field>
             <Field label="Credit days"><input type="number" disabled={!can('customer.creditLimit.edit')} style={inputStyle} value={form.creditDays} onChange={e => setForm({ ...form, creditDays: e.target.value })} /></Field>
+            <Field label="Billing"><label style={{ display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, color: 'var(--text-main)', minHeight: 42 }}><input type="checkbox" aria-label="Daily billing shopkeeper" checked={!!form.isDailyBilling} onChange={e => setForm({ ...form, isDailyBilling: e.target.checked })} /> Daily billing shopkeeper</label></Field>
             {!form.id && <Field label="Opening balance (owes us)"><input type="number" style={inputStyle} value={form.openingBalance} onChange={e => setForm({ ...form, openingBalance: e.target.value })} /></Field>}
             <div style={{ gridColumn: '1/-1' }}><Button onClick={save} disabled={!form.name}>Save</Button></div>
           </div>

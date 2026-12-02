@@ -1,6 +1,6 @@
 const { AuditLog } = require('../models');
 
-const SECRET_FIELDS = ['passwordHash', 'password', 'newPassword', 'currentPassword', 'tempPassword', 'portalPasswordHash'];
+const SECRET_FIELDS = ['passwordHash', 'password', 'newPassword', 'currentPassword', 'tempPassword', 'portalPasswordHash', 'resetCodeHash', 'otp'];
 
 function clean(value) {
   if (!value || typeof value !== 'object') return value;

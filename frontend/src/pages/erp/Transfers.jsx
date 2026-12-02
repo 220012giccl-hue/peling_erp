@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg, Badge } from '../../components/ui';
-import { Table, useLoad, money, qtyFmt, dateFmt, Status, NeedWarehouse } from '../../components/erp/common';
+import { Table, useLoad, money, qtyFmt, dateFmt, Status, NeedWarehouse, dateTimeFmt } from '../../components/erp/common';
 import LineEditor, { linesPayload } from '../../components/erp/LineEditor';
 
 const Transfers = () => {
@@ -21,7 +21,7 @@ const Transfers = () => {
       actions={can('transfer.request') && <NeedWarehouse><Button onClick={() => setForm({ direction: 'send', other: '', lines: [], notes: '' })}>New transfer</Button></NeedWarehouse>}>
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
       <Table rows={list.data || []} columns={[
-        { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateFmt(r.requestedAt) },
+        { label: 'No.', key: 'docNo' }, { label: 'Date & time', render: r => dateTimeFmt(r.requestedAt) },
         { label: 'From', render: r => r.FromWarehouse?.code }, { label: 'To', render: r => r.ToWarehouse?.code },
         { label: 'Items', wrap: true, render: r => r.Items.map(i => `${i.ProductVariant?.Product?.name} ${i.ProductVariant?.sizeLabel}: ${qtyFmt(Number(i.sentQtyPcs) || Number(i.requestedQtyPcs))} pcs`).join(', ') },
         { label: 'Loss', align: 'right', render: r => (Number(r.lossValue) ? <Badge bg="#fee2e2" color="#b91c1c">{money(r.lossValue)}</Badge> : '') },

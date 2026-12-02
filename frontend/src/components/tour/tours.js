@@ -62,6 +62,22 @@ const TOURS = {
       { sel: S('table'), title: 'Open an invoice', body: 'Click a row to see the lines and act on it: print (slip, A5, A4), dispatch with a gate pass, receive payment, sale return or cancel.', tip: '"Due" is what the customer still owes on that invoice.' },
     ],
   },
+  '/delivery-passes': {
+    key: 'delivery-passes', ready: S('pass-actions'),
+    steps: [
+      { sel: S('pass-actions'), title: 'Gate pass', body: 'Each time a shopkeeper takes goods, issue a separate pass. Stock goes down at once and the pass prints exact prices. Nothing is added to sale or credit yet.', tip: 'Mark the customer as a Daily billing shopkeeper first.' },
+      { title: 'Correct a pass', body: 'Open a pass to change the quantity with a reason, or cancel it. Before the gate it can go up or down; after the gate it can only be reduced for goods returned. Every change is kept.' },
+      { title: 'One invoice', body: 'Open a shopkeeper on the Unbilled tab, select the passes and adjust the rate or discount. One invoice is made, and only then the amount counts as sale or credit.' },
+    ],
+  },
+  '/credit': {
+    key: 'credit', ready: S('table'),
+    steps: [
+      { title: 'Credit', body: 'Every customer who owes money, with the total, what is overdue and how much of the limit is left.' },
+      { sel: S('credit-search'), title: 'Find a customer', body: 'Search by name, shop, phone or code.' },
+      { sel: S('table'), title: 'Details', body: '"Details" lists the open invoices. Type an amount, press Full, or Clear all, then save. It also shows the complete history.' },
+    ],
+  },
   '/customers': {
     key: 'customers', ready: S('table'),
     steps: [
@@ -150,7 +166,7 @@ const TOURS = {
       { title: 'Business settings', body: 'What prints on documents, tax rates and your printer layouts.' },
       { sel: S('set-profile'), title: 'Business profile', body: 'Name, legal name, NTN/STRN, phone, address and logo as printed on invoices and gate passes.' },
       { sel: S('set-tax'), title: 'Sales tax rates', body: 'Add the rates you charge; each item picks one. The default applies to new items.' },
-      { sel: S('set-print'), title: 'My printer layouts', body: 'Per document type: thermal 80 mm slip for the counter, A5 for small bills and gate passes, A4 for full invoices. Saved for this login.' },
+      { sel: S('set-print'), title: 'Print settings', body: 'Paper for each document (thermal 58 or 80 mm, A5, A4 or custom) and the size of each paper. The Owner sets the default for all branches; an Admin or Head may set their own branch.' },
       { sel: S('set-options'), title: 'Options', body: 'Show square feet on invoices and the footer line printed on every bill.', perm: 'settings.manage' },
     ],
   },

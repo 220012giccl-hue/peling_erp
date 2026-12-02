@@ -2,7 +2,7 @@
 // limits, below-cost check, credit limit, receipts (revenue = posted receipts, D14).
 const { Op } = require('sequelize');
 const {
-  Customer, Invoice, InvoiceItem, CustomerReceipt, ReceiptAllocation, VariantUnit, ProductVariant, Product, Warehouse, SaleOrderItem, SaleOrder,
+  Customer, Invoice, InvoiceItem, CustomerReceipt, ReceiptAllocation, VariantUnit, ProductVariant, Product, Warehouse, SaleOrderItem, SaleOrder, Quotation, QuotationItem,
 } = require('../models');
 const pricingService = require('./pricingService');
 const stockService = require('./stockService');
@@ -23,46 +23,63 @@ async function walkIn(transaction) {
 
 // Prices and checks every line. Returns { lines, totals, warnings, needs } without saving.
 // items: [{ variantId, unitId, qty, rate?, discountPercent?, discountAmount?, saleOrderItemId? }]
-async function priceLines({ user, warehouseId, saleType, items, approvals = {} }, transaction) {
+// passLines (server only): for billing delivery passes, the rate, tax, cost and pieces already fixed on the passes, one per item.
+async function priceLines({ user, warehouseId, saleType, items, approvals = {}, quoted = {}, passLines }, transaction) {
   const eff = await permissionService.getEffective(user, warehouseId);
   const can = (c) => eff.permissions.has(c);
   const maxDisc = eff.unlimited ? 100 : (eff.limits[`discount.${saleType}.maxPercent`] ?? 0);
   const warnings = [];
   const lines = [];
+  const blocks = []; // a sale at or below the purchase price cannot be saved; only users with cost.view see the cost
+  const showCost = eff.unlimited || can('cost.view');
+  const rs = (v) => `Rs ${Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
   let worstDiscount = 0;
   let belowCost = false;
 
-  for (const raw of items) {
+  for (const [index, raw] of items.entries()) {
+    const fromPass = passLines?.[index];
     const qty = round3(raw.qty);
     if (!(qty > 0)) throw fail('Quantity must be more than zero');
     const vu = await VariantUnit.findOne({ where: { variantId: raw.variantId, unitId: raw.unitId }, transaction });
     if (!vu) throw fail('Unit not set up for an item');
     const variant = await ProductVariant.findByPk(raw.variantId, { include: [Product], transaction });
     const p = await pricingService.getPrice({ variantId: raw.variantId, unitId: raw.unitId, priceType: saleType, warehouseId }, transaction);
-    if (p.warning) warnings.push(`${variant.Product.name} ${variant.sizeLabel}: ${p.warning}`);
+    if (p.warning && !fromPass) warnings.push(`${variant.Product.name} ${variant.sizeLabel}: ${p.warning}`);
+    const listRate = fromPass ? fromPass.rate : p.price;
+    const taxPercent = fromPass ? fromPass.taxPercent : p.taxPercent;
 
-    let rate = p.price;
+    let rate = listRate;
     let priceSource = p.source;
-    if (raw.rate !== undefined && raw.rate !== null && raw.rate !== '' && toP(raw.rate) !== toP(p.price)) {
-      if (!can('sale.priceOverride')) throw fail('You cannot change the price on a line', 403);
-      rate = Number(raw.rate);
+    // A line from a quotation keeps the quoted rate; below today's list it still counts as a discount.
+    const quotedRate = quoted[`${raw.variantId}:${raw.unitId}`];
+    const typed = raw.rate !== undefined && raw.rate !== null && raw.rate !== '';
+    const wanted = typed ? raw.rate : quotedRate;
+    if (wanted !== undefined && toP(wanted) !== toP(listRate)) {
+      if (!can('sale.priceOverride') && (quotedRate === undefined || toP(wanted) !== toP(quotedRate))) throw fail('You cannot change the price on a line', 403);
+      rate = Number(wanted);
       priceSource = 'manual';
     }
-    const m = docMath.line({ qty, rate, discountPercent: raw.discountPercent, discountAmount: raw.discountAmount, taxPercent: p.taxPercent });
+    const m = docMath.line({ qty, rate, discountPercent: raw.discountPercent, discountAmount: raw.discountAmount, taxPercent });
     const discPct = m.grossP ? (m.discP / m.grossP) * 100 : 0;
     // A manual price below list counts as a discount too.
-    const listGrossP = Math.round(qty * toP(p.price));
+    const listGrossP = Math.round(qty * toP(listRate));
     const effectivePct = listGrossP ? ((listGrossP - m.netP) / listGrossP) * 100 : discPct;
     worstDiscount = Math.max(worstDiscount, discPct, priceSource === 'manual' ? effectivePct : 0);
 
-    const qtyPcs = round3(qty * Number(vu.factor));
-    const stock = await stockService.getRow(warehouseId, raw.variantId, transaction);
-    const avgCost = Number(stock?.avgCost || 0);
+    const factor = fromPass ? fromPass.factor : Number(vu.factor);
+    const qtyPcs = fromPass ? fromPass.qtyPcs : round3(qty * factor);
+    const stock = fromPass ? null : await stockService.getRow(warehouseId, raw.variantId, transaction);
+    const avgCost = fromPass ? fromPass.unitCost : Number(stock?.avgCost || 0);
     const netPerPiece = qtyPcs ? m.netP / 100 / qtyPcs : 0;
-    if (avgCost > 0 && netPerPiece + 1e-6 < avgCost) belowCost = true;
+    if (avgCost > 0 && netPerPiece <= avgCost + 1e-6) {
+      belowCost = true;
+      blocks.push(showCost
+        ? `${variant.Product.name} ${variant.sizeLabel}: Sale price ${rs(netPerPiece)} per piece is at or below the purchase value of ${rs(avgCost)} per piece. Sale is not allowed at or below the purchase value.`
+        : `${variant.Product.name} ${variant.sizeLabel}: This price is at or below the purchase value. Sale is not allowed at or below the purchase value.`);
+    }
 
     lines.push({
-      raw, variant, vu, qty, qtyPcs, factor: Number(vu.factor), rate, listRate: p.price, priceSource, taxPercent: p.taxPercent,
+      raw, variant, vu, qty, qtyPcs, factor, rate, listRate, priceSource, taxPercent,
       discountPercent: round4(discPct), m, avgCost,
     });
   }
@@ -71,10 +88,17 @@ async function priceLines({ user, warehouseId, saleType, items, approvals = {} }
   if (worstDiscount > maxDisc + 1e-6 && !approvals.discount) {
     needs.push({ type: 'discount', message: `Discount ${worstDiscount.toFixed(2)}% is above your limit (${maxDisc}%)`, amount: round4(worstDiscount), limitKey: `discount.${saleType}.maxPercent` });
   }
-  if (belowCost && !can('sale.belowCost') && !approvals.belowCost) {
-    needs.push({ type: 'below_cost', message: 'Price is below average cost' });
-  }
-  return { lines, warnings, needs, worstDiscount, belowCost, eff };
+  return { lines, warnings, needs, blocks, worstDiscount, belowCost, eff };
+}
+
+// A quotation that can still be billed here, with its rates by size and unit.
+async function openQuotation(id, warehouseId, saleType, transaction, lock) {
+  const q = await Quotation.findByPk(id, { include: [{ model: QuotationItem, as: 'Items' }], transaction, ...(lock ? { lock: transaction.LOCK.UPDATE } : {}) });
+  if (!q) throw fail('Quotation not found', 404);
+  if (q.warehouseId !== warehouseId) throw fail('Quotation belongs to another warehouse', 403);
+  if (q.status !== 'sent') throw fail(`Quotation ${q.docNo} has already been used or closed`);
+  if (q.saleType !== saleType) throw fail(`Quotation ${q.docNo} is a ${q.saleType} quotation`);
+  return { quote: q, quoted: Object.fromEntries(q.Items.map(i => [`${i.variantId}:${i.unitId}`, Number(i.rate)])) };
 }
 
 // Credit check for the part not paid now.
@@ -112,10 +136,11 @@ async function resolveNeeds({ needs, approvals, user, warehouseId, refType, deta
 }
 
 // Applies a posted receipt to invoices (oldest first when no allocations given).
-async function allocateAndPost(receipt, allocations, userId, transaction) {
+// onAccount: money for the opening balance, not to be spread over invoices.
+async function allocateAndPost(receipt, allocations, userId, transaction, { onAccount = false } = {}) {
   let leftP = toP(receipt.amount);
-  let list = allocations;
-  if (!list || !list.length) {
+  let list = allocations || [];
+  if (!list.length && !onAccount) {
     const open = await Invoice.findAll({ where: { customerId: receipt.customerId, status: 'posted', dueAmount: { [Op.gt]: 0 } }, order: [['invoiceDate', 'ASC']], transaction });
     list = open.map(i => ({ invoiceId: i.id, amount: null }));
   }
@@ -142,7 +167,7 @@ async function allocateAndPost(receipt, allocations, userId, transaction) {
 }
 
 async function createReceipt({ warehouseId, customerId, amount, method = 'cash', cashAccountId, chequeNo, chequeDate, reference, notes, source = 'manual', userId }, transaction) {
-  const account = await cashService.resolveAccount(warehouseId, cashAccountId, transaction);
+  const account = cashAccountId ? await cashService.resolveAccount(warehouseId, cashAccountId, transaction) : await cashService.accountFor(warehouseId, method, transaction);
   const docNo = await sequenceService.next(warehouseId, 'RCV', transaction);
   return CustomerReceipt.create({ docNo, warehouseId, customerId, receivedAt: new Date(), cashAccountId: account.id, method, chequeNo, chequeDate,
     reference, notes, amount: Number(amount), source, status: 'draft', createdBy: userId }, { transaction });
@@ -166,7 +191,8 @@ async function reverseReceipt(receipt, reason, userId, transaction) {
 }
 
 // Creates and posts an invoice. Returns the invoice.
-async function createInvoice(req, body, transaction) {
+// opts.passes (server only): billing delivery passes, whose stock left when each pass was issued.
+async function createInvoice(req, body, transaction, opts = {}) {
   const { user } = req;
   const warehouseId = req.scope.warehouseId;
   const saleType = body.saleType === 'wholesale' ? 'wholesale' : 'retail';
@@ -175,7 +201,8 @@ async function createInvoice(req, body, transaction) {
     throw fail(`${saleType} sale is not enabled in this warehouse`);
   }
   const eff = await permissionService.getEffective(user, warehouseId);
-  if (!eff.permissions.has(`sale.${saleType}.create`)) throw fail(`You cannot make ${saleType} sales here`, 403);
+  const fromPasses = opts.passes || null;
+  if (!fromPasses && !eff.permissions.has(`sale.${saleType}.create`)) throw fail(`You cannot make ${saleType} sales here`, 403);
 
   let customer = body.customerId ? await Customer.findByPk(body.customerId, { transaction }) : await walkIn(transaction);
   if (!customer) throw fail('Customer not found');
@@ -184,14 +211,19 @@ async function createInvoice(req, body, transaction) {
   const items = (body.items || []).filter(i => Number(i.qty) > 0);
   if (!items.length) throw fail('Add at least one item');
   const approvals = body.approvals || {};
-  const priced = await priceLines({ user, warehouseId, saleType, items, approvals }, transaction);
+  // A held bill does not use up the quotation; only a posted invoice does.
+  const fromQuote = body.quotationId && !body.hold ? await openQuotation(body.quotationId, warehouseId, saleType, transaction, true) : null;
+  const priced = await priceLines({ user, warehouseId, saleType, items, approvals, quoted: fromQuote?.quoted, passLines: fromPasses?.lines }, transaction);
+  if (!body.hold && priced.blocks.length) throw fail(priced.blocks.join('; '));
   const extraChargesP = toP(body.extraCharges);
   const tot = docMath.totals(priced.lines.map(l => l.m), { extraChargesP });
 
   const payments = (body.payments || []).filter(p => Number(p.amount) > 0);
   const paidP = Math.min(payments.reduce((s, p) => s + toP(p.amount), 0), tot.grandP);
   const creditP = tot.grandP - paidP;
-  const credit = body.hold ? { needs: [], warnings: [] } : await creditCheck({ user, warehouseId, customer, creditP, approvals }, transaction);
+  // The limit was checked on each pass; billing checks only what the bill adds on top of them.
+  const newCreditP = fromPasses ? Math.max(0, creditP - fromPasses.totalP) : creditP;
+  const credit = body.hold ? { needs: [], warnings: [] } : await creditCheck({ user, warehouseId, customer, creditP: newCreditP, approvals }, transaction);
 
   if (!body.hold) {
     await resolveNeeds({ needs: [...priced.needs, ...credit.needs], approvals, user, warehouseId, refType: 'invoice',
@@ -202,10 +234,10 @@ async function createInvoice(req, body, transaction) {
   const docNo = body.hold ? `HOLD-${Date.now().toString(36).toUpperCase()}` : await sequenceService.next(warehouseId, saleType === 'retail' ? 'RS' : 'WS', transaction);
   const dueDate = creditP > 0 && customer.creditDays ? new Date(Date.now() + customer.creditDays * 86400000) : (body.dueDate || null);
   const inv = await Invoice.create({
-    docNo, warehouseId, saleType, customerId: customer.id, saleOrderId: body.saleOrderId || null, sessionId: body.sessionId || null,
+    docNo, warehouseId, saleType, customerId: customer.id, saleOrderId: body.saleOrderId || null, quotationId: fromQuote?.quote.id || null, sessionId: body.sessionId || null,
     invoiceDate: new Date(), dueDate, subTotal: tot.subTotal, discountTotal: tot.discountTotal, taxTotal: tot.taxTotal,
     extraCharges: fromP(extraChargesP), extraChargeReason: body.extraChargeReason, roundOff: tot.roundOff, grandTotal: tot.grandTotal,
-    receivedAmount: 0, dueAmount: tot.grandTotal, paymentStatus: 'credit', deliveryStatus: 'pending', status,
+    receivedAmount: 0, dueAmount: tot.grandTotal, paymentStatus: 'credit', deliveryStatus: fromPasses ? 'delivered' : 'pending', status,
     salesmanUserId: body.salesmanUserId || user.id, customerName: body.customerName || (customer.isWalkIn ? null : customer.name),
     customerPhone: body.customerPhone || customer.phone, notes: body.notes, createdBy: user.id,
   }, { transaction });
@@ -213,7 +245,7 @@ async function createInvoice(req, body, transaction) {
   let costP = 0;
   for (const l of priced.lines) {
     let unitCost = l.avgCost;
-    if (status === 'posted') {
+    if (status === 'posted' && !fromPasses) {
       const out = await stockService.moveOut({ warehouseId, variantId: l.raw.variantId, qty: l.qtyPcs, refType: 'sale', refId: inv.id, refNo: docNo, userId: user.id }, transaction);
       unitCost = out.unitCost;
     }
@@ -222,7 +254,7 @@ async function createInvoice(req, body, transaction) {
       invoiceId: inv.id, lineNo: priced.lines.indexOf(l) + 1, saleOrderItemId: l.raw.saleOrderItemId || null, variantId: l.raw.variantId, unitId: l.raw.unitId, factor: l.factor,
       qty: l.qty, qtyPcs: l.qtyPcs, priceType: saleType, listRate: l.listRate, rate: l.rate, priceSource: l.priceSource,
       discountPercent: l.discountPercent, discountAmount: fromP(l.m.discP), taxPercent: l.taxPercent, taxAmount: fromP(l.m.taxP),
-      lineTotal: fromP(l.m.totalP), unitCost,
+      lineTotal: fromP(l.m.totalP), unitCost, deliveredQtyPcs: fromPasses ? l.qtyPcs : 0,
     }, { transaction });
     if (status === 'posted' && l.raw.saleOrderItemId) {
       const soi = await SaleOrderItem.findByPk(l.raw.saleOrderItemId, { transaction, lock: transaction.LOCK.UPDATE });
@@ -234,6 +266,7 @@ async function createInvoice(req, body, transaction) {
   }
   await inv.update({ costTotal: fromP(costP) }, { transaction });
   if (status === 'held') return inv;
+  if (fromQuote) await fromQuote.quote.update({ status: 'accepted' }, { transaction });
 
   if (body.saleOrderId) {
     const soItems = await SaleOrderItem.findAll({ where: { saleOrderId: body.saleOrderId }, transaction });
@@ -258,4 +291,4 @@ async function createInvoice(req, body, transaction) {
   return inv;
 }
 
-module.exports = { priceLines, creditCheck, resolveNeeds, createInvoice, createReceipt, allocateAndPost, reverseReceipt, walkIn };
+module.exports = { priceLines, openQuotation, creditCheck, resolveNeeds, createInvoice, createReceipt, allocateAndPost, reverseReceipt, walkIn };

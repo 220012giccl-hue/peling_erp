@@ -17,7 +17,7 @@ const router = express.Router();
 
 router.use(auth, warehouseScope);
 
-const SAFE_ATTRS = { exclude: ['passwordHash', 'location'] };
+const SAFE_ATTRS = { exclude: ['passwordHash', 'location', 'resetCodeHash', 'resetCodeExpiresAt'] };
 const MANAGE_RIGHTS = {
   edit: 'user.edit',
   credentials: 'user.credentials.edit',
@@ -33,7 +33,7 @@ const withAccess = {
 
 async function loadTarget(req, res) {
   const target = await User.findByPk(req.params.id);
-  if (!target) {
+  if (!target || (target.isOwner && !req.user.isOwner)) { // the owner account is not visible to anyone else
     res.status(404).json({ message: 'User not found' });
     return null;
   }
@@ -99,6 +99,7 @@ router.get('/', permit('user.view'), async (req, res) => {
       const s = `%${req.query.search}%`;
       where[Op.or] = [{ name: { [Op.like]: s } }, { email: { [Op.like]: s } }, { phone: { [Op.like]: s } }, { username: { [Op.like]: s } }];
     }
+    if (!req.user.isOwner) where.isOwner = false; // nobody else sees the owner account
     const users = await User.findAll({ where, attributes: SAFE_ATTRS, include, order: [['name', 'ASC']] });
     const out = [];
     for (const u of users) {
@@ -116,7 +117,7 @@ router.get('/:id', permit('user.view'), async (req, res) => {
       attributes: SAFE_ATTRS,
       include: [withAccess, { model: UserPermissionOverride, as: 'Overrides', include: [Permission, { model: Warehouse, attributes: ['id', 'code', 'name'] }] }],
     });
-    if (!user) return res.status(404).json({ message: 'User not found' });
+    if (!user || (user.isOwner && !req.user.isOwner)) return res.status(404).json({ message: 'User not found' });
     const accessible = await permissionService.accessibleWarehouseIds(req.user);
     if (accessible !== null && !user.WarehouseRoles.some(r => accessible.includes(r.warehouseId)) && user.id !== req.user.id) {
       return res.status(403).json({ message: 'This user is not in your warehouse' });
@@ -430,8 +431,9 @@ router.get('/:id/effective', permit('user.view'), async (req, res) => {
 router.get('/:id/history', permit.any(['audit.view', 'user.edit']), async (req, res) => {
   try {
     const target = await loadTarget(req, res); if (!target) return;
+    const ownerIds = req.user.isOwner ? [] : (await User.findAll({ where: { isOwner: true }, attributes: ['id'], raw: true })).map(u => u.id);
     const rows = await AuditLog.findAll({
-      where: { recordType: 'user', recordId: target.id },
+      where: { recordType: 'user', recordId: target.id, ...(ownerIds.length ? { [Op.or]: [{ userId: null }, { userId: { [Op.notIn]: ownerIds } }] } : {}) },
       include: [{ model: User, attributes: ['id', 'name'] }],
       order: [['createdAt', 'DESC']], limit: 200,
     });

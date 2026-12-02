@@ -5,9 +5,9 @@ const LanguageContext = createContext();
 export const useLanguage = () => useContext(LanguageContext);
 
 export const LanguageProvider = ({ children }) => {
-  const [language, setLanguage] = useState(() => {
-    return localStorage.getItem('erp_language') || 'en';
-  });
+  // Arabic is switched off for now: always English, even if 'ar' was saved before.
+  // To bring it back: return localStorage.getItem('erp_language') || 'en';
+  const [language, setLanguage] = useState(() => 'en');
 
   useEffect(() => {
     localStorage.setItem('erp_language', language);

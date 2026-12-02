@@ -53,7 +53,7 @@ test('owner creates two warehouses with number series', async () => {
 test('owner creates an admin; admin must change temp password first', async () => {
   const r = await api().post('/api/users').set(bearer(owner)).send({
     name: 'Admin One', email: 'admin@test.local', phone: '03001111111',
-    allWarehouses: true, assignments: [{ warehouseId: null, roleId: await roleId('admin') }],
+    allWarehouses: true, assignments: [{ warehouseId: null, roleId: await roleId('test_top') }],
   });
   expect(r.status).toBe(201);
   ids.admin = r.body.id;
@@ -140,7 +140,7 @@ test('head cannot manage admin, owner, or users of other warehouses', async () =
   }
   const ownerId = (await api().get('/api/auth/me').set(bearer(owner))).body.id;
   const o = await api().put(`/api/users/${ownerId}/credentials`).set(bearer(admin)).send({ username: 'boss' });
-  expect(o.status).toBe(403);
+  expect(o.status).toBe(404); // the owner account is not even visible to anyone else
 });
 
 test('admin can manage anyone below; not another admin', async () => {
@@ -148,7 +148,7 @@ test('admin can manage anyone below; not another admin', async () => {
   expect(r.status).toBe(200);
   const r2 = await api().post('/api/users').set(bearer(owner)).send({
     name: 'Admin Two', email: 'admin2@test.local', phone: '03006666666', allWarehouses: true,
-    assignments: [{ warehouseId: null, roleId: await roleId('admin') }],
+    assignments: [{ warehouseId: null, roleId: await roleId('test_top') }],
   });
   const a2 = await api().post(`/api/users/${r2.body.id}/reset-password`).set(bearer(admin)).send({});
   expect(a2.status).toBe(403);

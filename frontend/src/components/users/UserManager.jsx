@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { UserPlus, Mail, Phone, AtSign, Lock, KeyRound, Search } from 'lucide-react';
 import { usersAPI, rolesAPI } from '../../api';
 import { useAuth } from '../../context/AuthContext';
-import { Button, Field, Badge, Modal, Notice, inputStyle, card, errMsg } from '../ui';
+import { Button, Field, Badge, Modal, Notice, PasswordInput, inputStyle, card, errMsg } from '../ui';
 import UserEditor from './UserEditor';
 import { AssignmentsEditor, TempPasswordModal } from './shared';
 
@@ -107,7 +107,7 @@ const UserManager = () => {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Field label="Username (optional)"><input style={inputStyle} value={form.username} onChange={e => setForm({ ...form, username: e.target.value })} /></Field>
             <Field label="Password (optional)" hint="Leave empty to generate a temporary one">
-              <input type="password" autoComplete="new-password" style={inputStyle} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+              <PasswordInput autoComplete="new-password" value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
             </Field>
           </div>
           <Field as="div" label="Roles and warehouses">

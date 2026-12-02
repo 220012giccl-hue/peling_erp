@@ -31,7 +31,7 @@ beforeAll(async () => {
   tok.owner = await login('owner@test.local', 'Owner12345');
   ids.w1 = ok(await api().post('/api/warehouses').set(as('owner')).send({ code: 'COV1', name: 'Coverage One', type: 'both' }), 'w1').id;
   ids.w2 = ok(await api().post('/api/warehouses').set(as('owner')).send({ code: 'COV2', name: 'Coverage Two', type: 'both' }), 'w2').id;
-  tok.admin = await makeUser('Cov Admin', 'cadmin@test.local', '03120000001', 'admin', null, { allWarehouses: true });
+  tok.admin = await makeUser('Cov Admin', 'cadmin@test.local', '03120000001', 'test_top', null, { allWarehouses: true });
   tok.head = await makeUser('Cov Head', 'chead@test.local', '03120000002', 'wh_manager', ids.w1);
   tok.head2 = await makeUser('Cov Head2', 'chead2@test.local', '03120000003', 'wh_manager', ids.w2);
   tok.store = await makeUser('Cov Store', 'cstore@test.local', '03120000004', 'store_keeper', ids.w1);
@@ -354,8 +354,8 @@ test('selling: preview, held bill resume/delete, quotation→order→confirm→p
   expect(Number((await WarehouseStock.findOne({ where: { warehouseId: ids.w1, variantId: ids.variant } })).reservedQty)).toBe(60);
   expect((await api().post('/api/selling/invoices').set(as('head', ids.w1)).send({ saleType: 'wholesale', customerId: ids.cust, saleOrderId: o.body.id, items: [{ variantId: ids.variant, unitId: ids.box, qty: 7, saleOrderItemId: items[0].id }] })).status).toBe(400); // more than ordered
   ids.inv1 = inv1.body.id;
-  // dispatch everything left in one go; invoice from another warehouse is hidden
-  const gp = await api().post(`/api/selling/invoices/${ids.inv1}/dispatch`).set(as('store', ids.w1)).send({ vehicleNo: 'X-1' });
+  // the gate pass for everything is made with the invoice (owner decision); invoice from another warehouse is hidden
+  const gp = { body: (await api().get(`/api/selling/invoices/${ids.inv1}`).set(as('head', ids.w1))).body.gatePasses[0] };
   expect(gp.body.status).toBe('issued');
   expect((await api().get(`/api/selling/invoices/${ids.inv1}`).set(as('head2', ids.w2))).status).toBe(403);
   expect((await api().post(`/api/selling/invoices/${ids.inv1}/dispatch`).set(as('store', ids.w1)).send({})).status).toBe(400); // nothing left

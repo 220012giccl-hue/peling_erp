@@ -201,7 +201,7 @@ const {
   Quotation, QuotationItem, SaleOrder, SaleOrderItem, Invoice, InvoiceItem,
   CustomerReceipt, ReceiptAllocation, SaleReturn, SaleReturnItem, CounterSession,
 } = sales;
-const { StockTransfer, StockTransferItem, GatePass, GatePassItem } = movement;
+const { StockTransfer, StockTransferItem, GatePass, GatePassItem, GatePassEdit } = movement;
 const { PartyLedger, CashAccount, CashBook, ExpenseCategory, Approval, PrintPreference } = money;
 
 const nc = { constraints: false };
@@ -291,6 +291,10 @@ item(GatePass, GatePassItem, 'gatePassId');
 GatePass.belongsTo(Warehouse, { foreignKey: 'warehouseId' });
 GatePass.belongsTo(User, { as: 'Issuer', foreignKey: 'issuedBy', ...nc });
 GatePass.belongsTo(User, { as: 'Verifier', foreignKey: 'verifiedBy', ...nc });
+GatePass.belongsTo(Invoice, { as: 'BilledInvoice', foreignKey: 'billedInvoiceId', ...nc });
+PurchaseBill.belongsTo(PurchaseOrder, { as: 'Order', foreignKey: 'purchaseOrderId', ...nc });
+GatePassEdit.belongsTo(User, { foreignKey: 'userId', ...nc });
+GatePassEdit.belongsTo(Warehouse, { foreignKey: 'warehouseId', ...nc });
 
 // Money
 CashAccount.belongsTo(Warehouse, { foreignKey: 'warehouseId' });

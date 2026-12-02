@@ -8,8 +8,9 @@ const warehouseScope = require('../middleware/warehouseScope');
 const permit = require('../middleware/permit');
 const gatePassService = require('../services/gatePassService');
 const auditService = require('../services/auditService');
-const { handle, tx, fail, scopeWhere, writeWarehouse, page } = require('../utils/http');
+const { handle, tx, fail, scopeWhere, writeWarehouse, page, protect } = require('../utils/http');
 const { round3 } = require('../utils/money');
+const dates = require('../utils/dates');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
@@ -26,9 +27,9 @@ router.get('/', permit.any(['gatepass.view', 'report.gatepass']), handle(async (
   for (const f of ['status', 'direction', 'type']) if (req.query[f]) where[f] = req.query[f];
   if (req.query.overdueReturnable === '1') Object.assign(where, { type: 'returnable_out', status: 'verified', expectedReturnDate: { [Op.lt]: new Date() } });
   if (req.query.from || req.query.to) {
-    where.issuedAt = { ...(req.query.from ? { [Op.gte]: new Date(req.query.from) } : {}), ...(req.query.to ? { [Op.lte]: new Date(`${req.query.to}T23:59:59`) } : {}) };
+    where.issuedAt = { ...(req.query.from ? { [Op.gte]: dates.dayStart(req.query.from) } : {}), ...(req.query.to ? { [Op.lte]: dates.dayEnd(req.query.to) } : {}) };
   }
-  return GatePass.findAll({ where, include: full, order: [['issuedAt', 'DESC'], byLine], ...page(req, 500) });
+  return protect(req, await GatePass.findAll({ where, include: full, order: [['issuedAt', 'DESC'], byLine], ...page(req, 500) }));
 }));
 
 // Gate screen: scan QR token or type the pass number.
@@ -36,13 +37,14 @@ router.get('/lookup/:code', permit('gatepass.view'), handle(async (req) => {
   const code = req.params.code.trim();
   const gp = await GatePass.findOne({ where: { ...scopeWhere(req), [Op.or]: [{ qrToken: code }, { docNo: code }, { refNo: code }] }, include: full, order: [['issuedAt', 'DESC'], byLine] });
   if (!gp) throw fail('Gate pass not found in this warehouse', 404);
-  return gp;
+  return protect(req, gp);
 }));
 
-router.get('/:id', permit('gatepass.view'), handle(async (req) => {
+router.get('/:id', permit.any(['gatepass.view', 'deliverypass.view']), handle(async (req) => {
   const gp = await GatePass.findByPk(req.params.id, { include: full, order: [byLine] });
   if (!gp) throw fail('Gate pass not found', 404);
-  return gp;
+  if (req.scope.warehouseIds && !req.scope.warehouseIds.includes(gp.warehouseId)) throw fail('Gate pass belongs to another warehouse', 403);
+  return protect(req, gp);
 }));
 
 // Gate keeper confirms the goods/vehicle match the pass.
@@ -81,6 +83,7 @@ router.post('/:id/reject', permit('gatepass.verify'), handle(async (req) => tx(a
 router.post('/:id/cancel', permit('gatepass.cancel'), handle(async (req) => tx(async (t) => {
   const gp = await GatePass.findByPk(req.params.id, { transaction: t, lock: t.LOCK.UPDATE });
   if (!gp || !['issued', 'rejected'].includes(gp.status)) throw fail('A verified pass cannot be cancelled');
+  if (gp.type === 'shop_delivery') throw fail('Cancel this pass from Shopkeeper passes, so its stock comes back');
   if (gp.warehouseId !== writeWarehouse(req)) throw fail('This pass is for another warehouse');
   return gp.update({ status: 'cancelled', remarks: req.body.reason || gp.remarks }, { transaction: t });
 })));

@@ -24,7 +24,7 @@ async function session(email, password, whCode, { tours = false } = {}) {
   page.on('response', r => { if (r.url().includes('/api/') && r.status() >= 500) problems.push(`[api ${r.status()}] ${email} ${r.request().method()} ${r.url()}`); });
   page.on('dialog', async d => { await d.accept(d.type() === 'prompt' ? 'test reason' : undefined); });
   try { await page._client().send('Page.setDownloadBehavior', { behavior: 'allow', downloadPath: OUT }); } catch (e) { problems.push(`[download setup] ${e.message}`); }
-  await page.evaluateOnNewDocument(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; window.print = () => { window.__printed = (window.__printed || 0) + 1; }; });
+  await page.evaluateOnNewDocument(() => { window.__opened = []; window.open = (u) => { window.__opened.push(u); return null; }; window.print = () => { window.__printed = (window.__printed || 0) + 1; }; Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set(u) { if (this.id === 'erp-print-frame') window.__opened.push(u); else this.setAttribute('src', u); }, get() { return this.getAttribute('src') || ''; } }); });
   // Walk-in tutorials open by themselves on first visit and block clicks; keep them off except in tourFlows.
   if (!tours) await page.evaluateOnNewDocument(() => { try { localStorage.setItem('erp_tour_auto', 'off'); } catch (e) { /* ignore */ } });
   await page.goto(`${BASE}/login`, { waitUntil: 'load' });
@@ -122,6 +122,23 @@ const api = (page, method, url, body) => page.evaluate(async (method, url, body)
   const r = await fetch(`/api${url}`, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}`, 'X-Warehouse-Id': localStorage.getItem('erp_warehouse') || '' }, body: body ? JSON.stringify(body) : undefined });
   return { status: r.status, body: await r.json().catch(() => null) };
 }, method, url, body);
+// Template / Export menus and the import review window (components/erp/xlsx.jsx).
+const dropDownloads = (re) => fs.readdirSync(OUT).filter(f => re.test(f)).forEach(f => fs.unlinkSync(path.join(OUT, f)));
+const downloaded = (re) => fs.readdirSync(OUT).find(f => re.test(f) && !f.endsWith('.crdownload'));
+async function menuPick(page, testId, label) {
+  await page.evaluate(id => document.querySelector(`[data-testid="${id}"]`)?.click(), testId); await sleep(300);
+  const ok = await click(page, label, { loose: true, scope: '[role=menu]', wait: 1200 });
+  return ok;
+}
+async function importReview(page, name, file) {
+  const input = await page.$(`[data-testid="${name}-import-file"]`);
+  if (!input) return '';
+  await input.uploadFile(file);
+  for (let i = 0; i < 30 && !(await page.$('[data-testid="import-review"]')); i++) await sleep(300);
+  await settle(page);
+  return modalText(page);
+}
+const writeSheet = (file, aoa) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Data'); XLSX.writeFile(wb, file); return file; };
 const opened = (page) => page.evaluate(() => { const o = window.__opened.slice(); window.__opened = []; return o; });
 
 // ---------------------------------------------------------------- owner / admin
@@ -148,10 +165,21 @@ async function ownerFlows() {
   await click(page, 'Save profile'); note('settings: save profile', await has(page, /Profile saved/));
   await typeIn(page, 'input[placeholder="Name"]', 'UI Tax 5'); await typeIn(page, 'input[placeholder="%"]', '5');
   await click(page, 'Add'); note('settings: add tax rate', await has(page, /Tax rate added/) && await has(page, /UI Tax 5/));
-  const printSel = await page.$$('.erp-page select');
-  await page.evaluate(() => { const s = document.querySelectorAll('.erp-page select')[0]; const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set; setter.call(s, 'a5'); s.dispatchEvent(new Event('change', { bubbles: true })); }); await sleep(800);
-  note('settings: print preference', await has(page, /Saved/) && printSel.length >= 4);
-  await page.evaluate(() => document.querySelector('.erp-page input[type=checkbox]').click()); await sleep(800);
+  const printSel = await page.$$('[data-testid="print-settings"] select');
+  const setVal = (sel, v) => page.evaluate((sel, v) => { const s = document.querySelector(sel); const proto = s.tagName === 'SELECT' ? HTMLSelectElement : HTMLInputElement; Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(s, v); s.dispatchEvent(new Event(s.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true })); }, sel, v);
+  await setVal('select[aria-label="Paper for Retail invoice / slip"]', 'thermal58');
+  await setVal('input[aria-label="Thermal 58mm Font size"]', '9');
+  await click(page, 'Save print settings'); await sleep(800);
+  note('settings: owner saves print default for all branches', await has(page, /Print settings saved for all branches/) && printSel.length >= 6);
+  const savedPrint = (await api(page, 'GET', '/business/settings')).body;
+  note('settings: print default stored', savedPrint['print.formats']?.invoice_retail === 'thermal58' && Number(savedPrint['print.papers']?.thermal58?.fontPx) === 9);
+  await setVal('input[aria-label="Thermal 58mm Font size"]', '99');
+  await click(page, 'Save print settings'); await sleep(800);
+  note('settings: bad paper size refused', await has(page, /font size must be between 8 and 18/));
+  await setVal('select[aria-label="Paper for Retail invoice / slip"]', 'thermal80');
+  await setVal('input[aria-label="Thermal 58mm Font size"]', '10');
+  await click(page, 'Save print settings'); await sleep(800);
+  await page.evaluate(() => document.querySelector('.erp-page input[type=checkbox]').click()); await sleep(800); await settle(page);
   note('settings: showSqft toggle', await has(page, /Saved/));
   await go(page, '/settings');
   note('settings: showSqft persisted', await page.evaluate(() => document.querySelector('.erp-page input[type=checkbox]').checked));
@@ -261,14 +289,39 @@ async function ownerFlows() {
   await selectByText(page, '.erp-page select', 'All types'); await typeIn(page, 'input[placeholder^="Search name, code"]', '');
   await tab(page, 'Branch price differences'); note('items: diffs tab', await has(page, /common prices|Branch/));
   await tab(page, 'Items & prices');
-  await click(page, 'Template', { loose: true }); await click(page, 'Export', { loose: true }); await sleep(1500);
-  note('items: template + export download', fs.readdirSync(OUT).some(f => f.startsWith('items-import-template')) && fs.readdirSync(OUT).some(f => /^items-\d{4}/.test(f)));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['itemName', 'itemType', 'category', 'length', 'lengthUnit', 'width', 'widthUnit', 'packUnit', 'pcsPerPack', 'retailPiece', 'retailPack', 'wholesalePack', 'purchasePrice', 'minStock', 'stock_HO'],
-    ['UI Import Panel', 'paneling', 'PVC Wall Panels', 10, 'ft', 8, 'in', 'box', 10, 900, 9000, 8500, 700, 10, 3]]), 'Items');
-  const xf = path.join(OUT, 'ui-import.xlsx'); XLSX.writeFile(wb, xf);
-  const fileInput = await page.$('.erp-page input[type=file]'); await fileInput.uploadFile(xf); await sleep(2500); await settle(page);
-  note('items: Excel import', await has(page, /Imported 1 new/), (await text(page)).match(/Imported[^\n]*/)?.[0]);
+  dropDownloads(/^items-/);
+  await menuPick(page, 'items-template', 'Excel template');
+  const tplName = downloaded(/^items-import-template\.xlsx$/);
+  const tpl = tplName && XLSX.readFile(path.join(OUT, tplName));
+  const tplData = tpl && XLSX.utils.sheet_to_json(tpl.Sheets.Items, { header: 1 });
+  const tplHelp = tpl && XLSX.utils.sheet_to_json(tpl.Sheets.Instructions, { header: 1 });
+  note('items: Excel template has an Items sheet with labelled columns and an example', !!tplData && tplData[0][0] === 'Item name' && tplData[0].includes('Stock HO') && tplData.length >= 2);
+  note('items: Excel template has an Instructions sheet', !!tplHelp && tplHelp.some(r => r[0] === 'Item name' && r[1] === 'Required') && tplHelp.some(r => r[0] === 'Item type' && /paneling or hardware/.test(r[2] || '')));
+  await menuPick(page, 'items-template', 'CSV template');
+  const csvTpl = downloaded(/^items-import-template\.csv$/);
+  note('items: CSV template', !!csvTpl && /^\ufeffItem name,Item type,/.test(fs.readFileSync(path.join(OUT, csvTpl), 'utf8')));
+  await menuPick(page, 'items-export', 'Excel');
+  await menuPick(page, 'items-export', 'CSV');
+  const expX = downloaded(/^items-\d{4}-\d\d-\d\d\.xlsx$/);
+  const expRows = expX ? XLSX.utils.sheet_to_json(XLSX.readFile(path.join(OUT, expX)).Sheets.Items) : [];
+  note('items: export to Excel and CSV', expRows.length > 10 && 'SKU' in expRows[0] && !!downloaded(/^items-\d{4}-\d\d-\d\d\.csv$/), `${expRows.length} rows`);
+  // import: the example row and a bad row are reported, nothing is saved until Confirm import
+  const xf = writeSheet(path.join(OUT, 'ui-import.xlsx'), [tplData[0], tplData[1],
+    tplData[0].map(h => ({ 'Item name': 'UI Import Panel', 'Item type': 'paneling', Category: 'PVC Wall Panels', Length: 10, 'Length unit': 'ft', Width: 8, 'Width unit': 'in', 'Pack unit': 'box', 'Pcs per pack': 10, 'Retail piece': 900, 'Retail pack': 9000, 'Wholesale pack': 8500, 'Purchase price': 700, 'Min stock': 10, 'Stock HO': 3 }[h] ?? '')),
+    tplData[0].map(h => ({ 'Item name': 'UI Bad Panel', 'Retail piece': 'cheap' }[h] ?? ''))]);
+  const rv = await importReview(page, 'items', xf);
+  note('items: import review before saving', /Nothing has been saved yet/.test(rv) && /Will be added\s*1/i.test(rv) && /Rows with errors\s*2/i.test(rv), rv.slice(0, 200).replace(/\n/g, ' | '));
+  note('items: review explains each bad row', /example row from the template/.test(rv) && /Retail piece must be a number/.test(rv) && /UI Import Panel/.test(rv));
+  note('items: nothing saved before confirm', (await api(page, 'GET', '/catalog/products?search=UI%20Import%20Panel')).body?.length === 0);
+  dropDownloads(/^items-import-errors-/);
+  await click(page, 'Download error report', { loose: true, scope: '.erp-modal' });
+  const errFile = downloaded(/^items-import-errors-.*\.xlsx$/);
+  const errRows = errFile ? XLSX.utils.sheet_to_json(XLSX.readFile(path.join(OUT, errFile)).Sheets.Errors) : [];
+  note('items: error report lists the bad rows with the problem', errRows.length === 2 && errRows.some(r => /Retail piece must be a number/.test(r.Problem)) && errRows.every(r => r['Row in original file']));
+  await click(page, 'Confirm import', { loose: true, scope: '.erp-modal', wait: 1500 });
+  note('items: import confirmed', /Import complete: 1 added, 0 updated/.test(await modalText(page)));
+  await click(page, 'Close', { scope: '.erp-modal' });
+  note('items: imported item is listed', (await api(page, 'GET', '/catalog/products?search=UI%20Import%20Panel')).body?.length === 1);
 
   // ---- Reports: every report, every "by", export, print, consistency check
   await go(page, '/business-reports');
@@ -295,13 +348,18 @@ async function ownerFlows() {
   note('approvals: tabs', !(await has(page, /error/i)));
   // ---- Customers import/export (owner, all) buttons
   await go(page, '/customers');
-  await click(page, 'Template', { loose: true }); await click(page, 'Export', { loose: true }); await sleep(1200);
-  note('customers: template + export', fs.readdirSync(OUT).some(f => f.startsWith('customers-import-template')));
-  const cwb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(cwb, XLSX.utils.json_to_sheet([{ name: 'UI Import Customer', phone: '0300-7777777', city: 'Multan', customerType: 'wholesale', creditLimit: 50000, creditDays: 15 }]), 'customers');
-  const cf = path.join(OUT, 'ui-customers.xlsx'); XLSX.writeFile(cwb, cf);
-  await (await page.$('.erp-page input[type=file]')).uploadFile(cf); await sleep(2500);
-  note('customers: Excel import', await has(page, /Imported: 1 new/));
+  dropDownloads(/^customers-/);
+  await menuPick(page, 'customers-template', 'Excel template'); await menuPick(page, 'customers-export', 'CSV');
+  note('customers: template + export', !!downloaded(/^customers-import-template\.xlsx$/) && !!downloaded(/^customers-\d{4}-\d\d-\d\d\.csv$/));
+  // CSV import with label headers
+  const cf = path.join(OUT, 'ui-customers.csv');
+  fs.writeFileSync(cf, '\ufeffName,Phone,City,Customer type,Daily billing,Credit limit,Credit days\nUI Import Customer,0300-7777777,Multan,wholesale,yes,50000,15\nUI Bad Customer,,,vip,,,\n');
+  const crv = await importReview(page, 'customers', cf);
+  note('customers: CSV import review', /Will be added\s*1/i.test(crv) && /Customer type must be retail or wholesale/.test(crv), crv.slice(0, 200).replace(/\n/g, ' | '));
+  await click(page, 'Confirm import', { loose: true, scope: '.erp-modal', wait: 1500 });
+  note('customers: CSV import confirmed', /Import complete: 1 added/.test(await modalText(page)));
+  await click(page, 'Close', { scope: '.erp-modal' });
+  note('customers: imported customer listed as daily billing', (await api(page, 'GET', '/parties/customers?search=UI%20Import%20Customer')).body?.[0]?.isDailyBilling === true);
   await go(page, '/purchases'); await tab(page, 'Suppliers');
   note('suppliers: import/export buttons need a warehouse', await has(page, /Select a warehouse/));
   // logout
@@ -325,6 +383,10 @@ async function newUserFlow() {
   const forced = (await page.$('input[autocomplete="current-password"]')) !== null;
   note('new user: forced password change screen', forced);
   if (forced) {
+    const eyes = await page.$$('button[aria-label="Show password"]');
+    note('change password: eye button on every password field', eyes.length === 3, `${eyes.length}`);
+    if (eyes[0]) { await eyes[0].click(); await sleep(200); note('change password: eye shows the password', await page.evaluate(() => document.querySelector('input[autocomplete="current-password"]').type === 'text')); }
+    note('change password: Skip for now offered', !!(await page.$('[data-testid="cp-skip"]')));
     await page.type('input[autocomplete="current-password"]', 'Temp12345');
     const n = await page.$$('input[autocomplete="new-password"]'); await n[0].type('Fresh12345'); await n[1].type('Fresh12345');
     await page.evaluate(() => [...document.querySelectorAll('button[type=submit]')][0].click()); await sleep(2500); await settle(page);
@@ -345,44 +407,81 @@ async function hoFlows() {
   // Suppliers
   await go(purchase, '/purchases'); await tab(purchase, 'Suppliers');
   await click(purchase, 'Supplier', { loose: true });
+  note('purchases: supplier form has only the supplier details', !(await has(purchase, /Payment terms|Opening balance/, '.erp-modal')) && await has(purchase, /Contact person/, '.erp-modal'));
   await purchase.type('.erp-modal input[required]', 'UI Supplier');
-  await click(purchase, 'Save', { scope: '.erp-modal' }); note('purchases: add supplier', await has(purchase, /Supplier added/) && await has(purchase, /UI Supplier/));
+  await click(purchase, 'Save supplier', { scope: '.erp-modal' }); note('purchases: add supplier', await has(purchase, /Supplier added/) && await has(purchase, /UI Supplier/));
   await purchase.evaluate(() => [...document.querySelectorAll('.erp-page tbody tr')].find(r => r.innerText.includes('UI Supplier'))?.click()); await sleep(1200);
   note('purchases: supplier statement opens', await has(purchase, /Debit|Credit|Balance/, '.erp-modal'));
   await closeModal(purchase);
-  // PO
+  // Purchases shows only orders, purchases, returns and suppliers
+  note('purchases: no payments or goods received tab', !(await has(purchase, /^(Goods received|Payments)$/m, '.erp-page')));
+  // PO on its own page: supplier, quantity only; the rate comes from the last purchase
   await tab(purchase, 'Purchase orders');
-  await click(purchase, 'Purchase order', { loose: true });
-  await selectByText(purchase, 'select', 'UI Supplier', { scope: '.erp-modal' });
-  await pickItem(purchase, 'Walnut', { scope: '.erp-modal' });
-  const rate = await purchase.$$('.erp-modal tbody input[type=number]'); await rate[0].click({ clickCount: 3 }); await rate[0].type('2'); await rate[1].type('7000');
-  await click(purchase, 'Save order', { scope: '.erp-modal' });
+  await click(purchase, 'Purchase order', { loose: true }); await sleep(900); await settle(purchase);
+  note('purchases: order opens as a page', purchase.url().includes('/purchases/orders/new') && !!(await purchase.$('[data-testid="po-page"]')));
+  await selectByText(purchase, 'select[aria-label="Supplier"]', 'UI Supplier', { scope: '.erp-page' });
+  await pickItem(purchase, 'Walnut', { scope: '.erp-page' }); await sleep(900); await settle(purchase);
+  const poQty = await purchase.$('.erp-page input[data-col="qty"]'); await poQty.click({ clickCount: 3 }); await poQty.type('2');
+  const poRateInput = await purchase.$('.erp-page input[aria-label="Rate"]');
+  if (poRateInput) await poRateInput.type('7000'); else passed.push('OK purchases: order rate filled from the last purchase');
+  await sleep(400);
+  note('purchases: order shows its value', /Rs\s*[1-9]/.test(await text(purchase, '[data-testid="po-total"]')), await text(purchase, '[data-testid="po-total"]'));
+  await pickItem(purchase, 'Walnut', { scope: '.erp-page' });
+  note('purchases: the same item twice is stopped at once', await has(purchase, /already on line 1/, '.erp-page') && (await purchase.$$('.erp-page [data-testid="line-row"]')).length === 1);
+  await click(purchase, 'Save order', { scope: '.erp-page' }); await sleep(900); await settle(purchase);
   note('purchases: PO saved', await has(purchase, /Purchase order saved/));
   const poNo = (await text(purchase, '.erp-page')).match(/HO-PO-\d+/g)?.pop();
   // PO above the officer's limit waits for the head; then Receive (store keeper) → GRN draft → head approves
   await go(head, '/approvals');
   if (await clickInRow(head, /Purchase order/, 'Approve')) passed.push('OK purchases: head approved the PO in the inbox');
-  await go(store, '/purchases');
-  const recv = await clickInRow(store, /UI Supplier/, 'Receive');
-  note('purchases: store keeper Receive button', recv);
-  if (recv) { await typeIn(store, 'input', 'CH-1', { scope: '.erp-modal td ~ td ~ td ~ td ~ td', clear: false }).catch(() => {}); await click(store, 'Save receipt', { scope: '.erp-modal' }); note('purchases: GRN saved', await has(store, /Goods received/)); }
-  await go(head, '/purchases'); await tab(head, 'Goods received');
-  note('purchases: GRN approve', await clickInRow(head, /UI Supplier/, 'Approve') && await has(head, /Receipt approved/));
-  // Bill for received goods (purchase officer)
-  await go(purchase, '/purchases'); await tab(purchase, 'Bills');
-  await click(purchase, 'Enter bill for received goods');
-  await selectByText(purchase, 'select', 'UI Supplier', { scope: '.erp-modal' }); await sleep(300);
-  await purchase.evaluate(() => document.querySelector('.erp-modal input[type=checkbox]')?.click()); await sleep(200);
-  await typeIn(purchase, 'input:not([type=number]):not([type=checkbox])', 'SB-1', { scope: '.erp-modal' });
-  const billOk = await click(purchase, 'Save bill', { scope: '.erp-modal' });
-  if (!(await has(purchase, /Bill saved/))) await shot(purchase, 'fail_bill');
-  note('purchases: bill from GRN', billOk && await has(purchase, /Bill saved/), (await text(purchase, '.erp-page')).match(/Bill saved|.*(error|cannot|not ).*/i)?.[0]);
+  // An order is only a document: edit it, then open it by number as a purchase and save what really came.
+  await go(purchase, '/purchases');
+  const editOpened = await clickInRow(purchase, new RegExp(poNo), 'Edit'); await sleep(900); await settle(purchase);
+  note('purchases: order opens for edit', editOpened && await has(purchase, new RegExp(`Purchase order ${poNo}`)));
+  await click(purchase, 'Save changes', { scope: '.erp-page' }); await sleep(900); await settle(purchase);
+  note('purchases: edited order saved', await has(purchase, /Purchase order saved/));
+  note('purchases: order prints', await clickInRow(purchase, new RegExp(poNo), 'Print') && (await opened(purchase)).some(u => u.includes('/print/po/')));
+  await tab(purchase, 'Purchases');
+  await click(purchase, 'New purchase', { loose: true });
+  await typeIn(purchase, 'input[aria-label="Order no"]', poNo, { scope: '.erp-modal' });
+  await click(purchase, 'Open order', { scope: '.erp-modal' }); await sleep(800);
+  note('purchases: order number opens the exact lines', await has(purchase, /Opened from order/, '.erp-modal') && (await purchase.$$('.erp-modal tbody input[type=number]')).length > 0);
+  const openedQty = await purchase.$$('.erp-modal tbody input[type=number]'); await openedQty[0].click({ clickCount: 3 }); await openedQty[0].type('3');
+  await typeIn(purchase, 'input:not([type=number])', 'SB-1', { scope: '.erp-modal div:nth-child(2) ~ div label:nth-of-type(2)' }).catch(() => {});
+  await purchase.evaluate(() => { const l = [...document.querySelectorAll('.erp-modal label')].find(x => /supplier bill no/i.test(x.innerText)); const i = l.querySelector('input') || l.parentElement.querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'SB-1'); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await click(purchase, 'Save purchase', { scope: '.erp-modal' });
+  note('purchases: purchase saved with its own number', await has(purchase, /Purchase saved, stock added/) && await has(purchase, new RegExp(poNo)) && await has(purchase, /-PB-/));
   // Direct purchase
-  await click(purchase, 'Direct purchase', { loose: true });
+  await click(purchase, 'New purchase', { loose: true });
   await selectByText(purchase, 'select', 'UI Supplier', { scope: '.erp-modal' });
   await pickItem(purchase, 'Ceiling', { scope: '.erp-modal' });
-  const dr = await purchase.$$('.erp-modal tbody input[type=number]'); await dr[1].type('300');
-  await click(purchase, 'Save purchase', { scope: '.erp-modal' }); note('purchases: direct purchase', await has(purchase, /Purchase saved, stock added/));
+  const dr = await purchase.$('.erp-modal input[aria-label="Rate"]'); await dr.type('300');
+  const bonus = await purchase.$('.erp-modal input[aria-label="Bonus quantity"]'); note('purchases: bonus column', !!bonus); if (bonus) await bonus.type('1');
+  await click(purchase, 'Save purchase', { scope: '.erp-modal' }); note('purchases: purchase without an order (with bonus)', await has(purchase, /Purchase saved, stock added/) && await has(purchase, /\+ 1 bonus/));
+  // Purchase import: rows of one supplier bill become one purchase; an unknown supplier is reported
+  dropDownloads(/^purchases-/);
+  await menuPick(purchase, 'purchases-template', 'Excel template');
+  const ptpl = downloaded(/^purchases-import-template\.xlsx$/);
+  const pHead = ptpl ? XLSX.utils.sheet_to_json(XLSX.readFile(path.join(OUT, ptpl)).Sheets.Purchases, { header: 1 })[0] : [];
+  note('purchases: import template', pHead.join('|').startsWith('Supplier name|Supplier bill no.|Bill date|SKU'));
+  const walnut = (await api(purchase, 'GET', '/catalog/products?search=Walnut')).body?.[0]?.Variants?.[0];
+  const stockBefore = Number((await api(purchase, 'GET', '/stock')).body?.find(x => x.variantId === walnut?.id)?.qty || 0);
+  const pf = writeSheet(path.join(OUT, 'ui-purchases.xlsx'), [
+    ['Supplier name', 'Supplier bill no.', 'Bill date', 'SKU', 'Unit', 'Qty', 'Rate'],
+    ['UI Supplier', 'UI-IMP-1', '', walnut?.sku, 'pcs', 5, 700],
+    ['Nobody Traders', 'UI-IMP-2', '', walnut?.sku, 'pcs', 1, 700],
+  ]);
+  const prv = await importReview(purchase, 'purchases', pf);
+  note('purchases: import review', /Will be added\s*1/i.test(prv) && /Supplier "Nobody Traders" was not found/.test(prv) && /UI Supplier · bill UI-IMP-1/.test(prv), prv.slice(0, 240).replace(/\n/g, ' | '));
+  await click(purchase, 'Confirm import', { loose: true, scope: '.erp-modal', wait: 1800 });
+  note('purchases: import confirmed with a purchase number', /Import complete: 1 added/.test(await modalText(purchase)) && /HO-PB-\d+/.test(await modalText(purchase)));
+  await click(purchase, 'Close', { scope: '.erp-modal' });
+  const stockAfter = Number((await api(purchase, 'GET', '/stock')).body?.find(x => x.variantId === walnut?.id)?.qty || 0);
+  note('purchases: imported purchase added stock', stockAfter === stockBefore + 5, `${stockBefore} -> ${stockAfter}`);
+  note('purchases: imported purchase listed', await has(purchase, /UI-IMP-1/));
+  await menuPick(purchase, 'purchases-export', 'Excel');
+  const pexp = downloaded(/^purchases-\d{4}-\d\d-\d\d\.xlsx$/);
+  note('purchases: export lines', !!pexp && XLSX.utils.sheet_to_json(XLSX.readFile(path.join(OUT, pexp)).Sheets.Purchases).some(r => r['Supplier bill no.'] === 'UI-IMP-1' && r.Qty === 5));
   // Return
   await tab(purchase, 'Returns'); await click(purchase, 'Purchase return', { loose: true });
   await selectByText(purchase, 'select', 'UI Supplier', { scope: '.erp-modal' });
@@ -392,18 +491,19 @@ async function hoFlows() {
   await click(purchase, 'Save return', { scope: '.erp-modal' }); note('purchases: return saved', await has(purchase, /Return saved/));
   await go(head, '/approvals');
   note('approvals: head approves purchase return', await click(head, 'Approve') && await has(head, /approved/));
-  // Pay supplier (accountant), allocation, post
-  await go(acct, '/purchases'); await tab(acct, 'Payments');
+  // Pay supplier (accountant) from Cash & expenses > Supplier payments, allocation, post
+  await go(acct, '/cash'); await tab(acct, 'Supplier payments');
   await click(acct, 'Pay supplier', { loose: true });
   await selectByText(acct, 'select', 'UI Supplier', { scope: '.erp-modal' }); await sleep(400);
   await acct.evaluate(() => { const i = [...document.querySelectorAll('.erp-modal input[type=number]')]; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(i[0], '300'); i[0].dispatchEvent(new Event('input', { bubbles: true })); if (i[1]) { setter.call(i[1], '300'); i[1].dispatchEvent(new Event('input', { bubbles: true })); } });
   await click(acct, 'Save payment', { scope: '.erp-modal' }); note('purchases: payment saved', await has(acct, /Payment saved/));
   if (await click(acct, 'Post')) note('purchases: payment posted', await has(acct, /Payment posted/)); else passed.push('OK purchases: payment posted at once');
-  await tab(acct, 'Bills'); note('purchases: bills list', await has(acct, /SB-1/));
+  await go(acct, '/purchases'); await tab(acct, 'Purchases'); note('purchases: bills list, no paid/unpaid status', await has(acct, /SB-1/) && !(await has(acct, /unpaid/i, '.erp-page tbody')));
   // cancel a draft PO (head)
-  await go(purchase, '/purchases'); await click(purchase, 'Purchase order', { loose: true });
-  await selectByText(purchase, 'select', 'UI Supplier', { scope: '.erp-modal' }); await pickItem(purchase, 'Walnut', { scope: '.erp-modal' });
-  const r2 = await purchase.$$('.erp-modal tbody input[type=number]'); await r2[1].type('7000'); await click(purchase, 'Save order', { scope: '.erp-modal' });
+  await go(purchase, '/purchases/orders/new');
+  await selectByText(purchase, 'select[aria-label="Supplier"]', 'UI Supplier', { scope: '.erp-page' }); await pickItem(purchase, 'Walnut', { scope: '.erp-page' }); await sleep(900); await settle(purchase);
+  const r2 = await purchase.$('.erp-page input[aria-label="Rate"]'); if (r2) await r2.type('7000');
+  await click(purchase, 'Save order', { scope: '.erp-page' }); await sleep(900); await settle(purchase);
   await go(head, '/purchases'); note('purchases: head cancels PO', await clickInRow(head, /UI Supplier[\s\S]*(draft|pending)/, 'Cancel') && await has(head, /Order cancelled/));
 
   // ---- Stock (store keeper): filter, low, ledger, adjustment, count; head approves/rejects
@@ -436,6 +536,7 @@ async function hoFlows() {
   await click(head, 'Reject'); note('approvals: reject', await has(head, /rejected/));
   await click(head, 'Approve'); note('approvals: approve', await has(head, /approved/));
   await go(store, '/stock'); await tab(store, 'Adjustments'); note('stock: adjustment list with status', await has(store, /rejected|approved/));
+  note('stock: adjustment list has a Qty column', await has(store, /QTY/i, '.erp-page thead') && await has(store, /[+-]\d[\d,.]* pcs/, '.erp-page tbody'));
   await go(store, '/approvals'); note('approvals: store keeper has no Approve button', !(await has(store, /Approve/)) || await has(store, /needs higher level/));
 
   // ---- Transfers: head sends HO → LHR, approves, store dispatches
@@ -570,7 +671,9 @@ async function lhrFlows() {
   note('pos: continue with approval enabled', await click(cashier, 'Continue with approval', { wait: 2000 }));
   const docNo = (await modalText(cashier)).match(/Saved (\S+)/)?.[1];
   note('pos: saved modal', !!docNo, docNo || await text(cashier, '.erp-page'));
-  await click(cashier, 'Print (my printer)', { scope: '.erp-modal', loose: true }); await click(cashier, 'Slip', { scope: '.erp-modal' }); await click(cashier, 'A5', { scope: '.erp-modal' }); await click(cashier, 'A4', { scope: '.erp-modal' });
+  const auto = await opened(cashier); note('pos: bill + gate pass print by itself on save', auto.some(u => /\/print\/invoice\//.test(u)), auto.join(' '));
+  note('pos: saved window says the gate pass printed', await has(cashier, /Gate pass .+ printed with the bill/, '.erp-modal'));
+  await click(cashier, 'Print again', { scope: '.erp-modal', loose: true }); await click(cashier, 'Slip', { scope: '.erp-modal' }); await click(cashier, 'A5', { scope: '.erp-modal' }); await click(cashier, 'A4', { scope: '.erp-modal' });
   const o = await opened(cashier); note('pos: print buttons open 4 print pages', o.length === 4, o.join(' '));
   await click(cashier, 'Open invoice', { scope: '.erp-modal', wait: 1500 });
   note('pos: open invoice navigates', cashier.url().includes('/invoices?open=') && await has(cashier, /retail/, '.erp-modal'));
@@ -579,7 +682,7 @@ async function lhrFlows() {
   note('pos: plain cash sale', /Saved/.test(await modalText(cashier)));
   await click(cashier, 'New sale', { scope: '.erp-modal' }); note('pos: new sale resets', await has(cashier, /Scan or search an item/));
   // print pages render
-  for (const l of ['thermal80', 'a5', 'a4']) { await go(cashier, `${o[1].split('?')[0]}?layout=${l}`, 1500); note(`print: invoice ${l}`, await has(cashier, /Al-Madina|Walk-in|Total/) && (await cashier.evaluate(() => window.__printed || 0)) >= 0); }
+  for (const l of ['thermal80', 'a5', 'a4']) { await go(cashier, `${o[1].split('?')[0]}?layout=${l}`, 1500); note(`print: invoice ${l} with its gate pass`, await has(cashier, /Ghousia|Walk-in|Total/) && !!(await cashier.$('[data-testid="print-gatepass"]')) && await has(cashier, /GATE PASS \(OUT\)/)); }
   await go(cashier, '/pos'); await click(cashier, 'Day close'); await cashier.type('.erp-modal input[type=number]', '3500'); await click(cashier, 'Close counter', { scope: '.erp-modal' });
   note('pos: day close', await has(cashier, /Counter closed. Difference/));
   // cashier scope checks
@@ -596,7 +699,7 @@ async function lhrFlows() {
   await pickItem(sales, 'Walnut');
   await sales.evaluate(() => { const i = [...document.querySelectorAll('.sale-summary input[type=number]')][0]; const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(i, '500'); i.dispatchEvent(new Event('input', { bubbles: true })); }); await sleep(600);
   note('wholesale: extra charges in total', await has(sales, /Extra charges/));
-  await click(sales, 'Save credit invoice', { wait: 1800 });
+  await click(sales, 'Save credit invoice & print', { wait: 1800 });
   const wsNo = (await modalText(sales)).match(/Saved (\S+)/)?.[1];
   note('wholesale: credit invoice saved', !!wsNo, wsNo || (await text(sales, '.erp-page')).match(/Approval needed|error[^\n]*/i)?.[0]);
   await closeModal(sales);
@@ -625,6 +728,44 @@ async function lhrFlows() {
   await click(sales, 'A5', { scope: '.erp-modal' }); note('wholesale: quotation view prints', (await opened(sales)).some(u => /\/print\/quotation\/.*layout=a5/.test(u)));
   await closeModal(sales);
   note('wholesale: quotation → order', await click(sales, 'To order') && await has(sales, /Order made from quotation/));
+  // Retail / walk-in quotation (head), and the credit page
+  await go(head, '/pos'); await tab(head, 'Quotations'); await click(head, 'New quotation');
+  await typeIn(head, 'input[placeholder="Or walk-in customer name"]', 'UI Walk Person', { scope: '.erp-modal' });
+  await typeIn(head, 'input[placeholder^="Scan barcode"]', 'Walnut', { scope: '.erp-modal' }); await sleep(900);
+  await head.evaluate(() => document.querySelector('.erp-modal input[placeholder^="Scan barcode"]').parentElement.querySelector('div button')?.click()); await sleep(900); await settle(head);
+  note('retail quotation: rate and total shown', await has(head, /Total/, '[data-testid="form-totals"]'));
+  await click(head, 'Save', { scope: '.erp-modal' });
+  note('retail quotation: walk-in saved', await has(head, /UI Walk Person/) && await has(head, /Make invoice/));
+  note('retail quotation: Make invoice opens the counter bill', await click(head, 'Make invoice', { wait: 2000 }) && await has(head, /Making an invoice from quotation \S+ for UI Walk Person/));
+  await click(head, 'Drop');
+  await go(head, '/credit');
+  note('credit: customers with totals', await has(head, /Total credit/) && (await head.$$('.erp-page tbody tr')).length > 0);
+  note('credit: details open', await click(head, 'Details', { wait: 1500 }) && await has(head, /Open invoices/, '.erp-modal'));
+  await typeIn(head, 'input[aria-label^="Clear "]', '1', { scope: '.erp-modal' }); await sleep(300);
+  note('credit: part of an invoice cleared', await click(head, 'Clear 1', { scope: '.erp-modal', wait: 1500 }) && await has(head, /Credit cleared/, '.erp-modal'));
+  note('credit: statement print', await click(head, 'Print statement', { scope: '.erp-modal', loose: true }) && (await opened(head)).some(u => u.includes('/print/statement/')));
+  await tab(head, 'Complete history'); note('credit: history shows what was cleared', await has(head, /Cleared \S+/, '.erp-modal'));
+  await closeModal(head);
+  // Quotation with prices, then billed from the list after editing; print shows cash, card and bank
+  await click(sales, 'New quotation');
+  await typeIn(sales, 'input[placeholder^="Search wholesale customer"]', 'Madina', { scope: '.erp-modal' }); await sleep(900);
+  await sales.evaluate(() => [...document.querySelectorAll('.erp-modal div[style*="cursor: pointer"]')][0]?.click()); await sleep(300);
+  await typeIn(sales, 'input[placeholder^="Scan barcode"]', 'Walnut', { scope: '.erp-modal' }); await sleep(900);
+  note('quotation form: whole item list is inside the popup', await sales.evaluate(() => { const m = document.querySelector('.erp-modal'); const list = m.querySelector('input[placeholder^="Scan barcode"]').parentElement.querySelector('div'); return !!list && list.children.length > 0 && getComputedStyle(list).position === 'static'; }));
+  await sales.evaluate(() => { const m = document.querySelector('.erp-modal'); m.querySelector('input[placeholder^="Scan barcode"]').parentElement.querySelector('div button')?.click(); }); await sleep(900); await settle(sales);
+  note('quotation form: rate and total shown', await has(sales, /Rate \/unit/i, '.erp-modal') && await has(sales, /Total/, '[data-testid="form-totals"]'));
+  await click(sales, 'Save', { scope: '.erp-modal' });
+  note('quotation: Make invoice opens the bill', await click(sales, 'Make invoice', { wait: 2000 }) && await has(sales, /Making an invoice from quotation/) && await has(sales, /Walnut/, '.sale-grid'));
+  await sales.evaluate(() => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; const type = (i, v) => { set.call(i, v); i.dispatchEvent(new Event('input', { bubbles: true })); }; type(document.querySelector('.sale-grid tbody input[type=number]'), '2'); const pay = [...document.querySelectorAll('[data-tour="sale-payment"] input')]; type(pay[0], '100'); type(pay[1], '200'); type(pay[2], '300'); }); await sleep(900); await settle(sales);
+  await click(sales, 'Save credit invoice & print', { wait: 1800 });
+  note('quotation: edited invoice saved', /Saved \S+/.test(await modalText(sales)));
+  await click(sales, 'A4', { scope: '.erp-modal' });
+  const quotedInvoice = (await opened(sales)).filter(u => /\/print\/invoice\/.*layout=a4/.test(u)).pop();
+  await go(sales, quotedInvoice);
+  const paidBy = await sales.evaluate(() => [...document.querySelectorAll('[data-testid="paid-by"]')].map(e => e.innerText.replace(/\s+/g, ' ').toLowerCase()));
+  note('print: cash, card and bank each shown', ['cash', 'card', 'bank'].every(m => paidBy.some(l => l.startsWith(m))), paidBy.join(' | '));
+  await go(sales, '/wholesale'); await tab(sales, 'Quotations');
+  note('quotation: used quotation has no Make invoice', !(await sales.evaluate(() => [...document.querySelectorAll('tbody tr')][0]?.innerText.includes('Make invoice'))));
   await tab(sales, 'Sale orders'); await click(sales, 'New sale order');
   await typeIn(sales, 'input[placeholder^="Search wholesale customer"]', 'Madina', { scope: '.erp-modal' }); await sleep(900);
   await sales.evaluate(() => [...document.querySelectorAll('.erp-modal div[style*="cursor: pointer"]')][0]?.click()); await sleep(300);
@@ -652,22 +793,48 @@ async function lhrFlows() {
   await typeIn(head, 'input[placeholder="Invoice no."]', wsNo || 'LHR-WS'); await sleep(900);
   await head.evaluate(() => document.querySelector('.erp-page tbody tr')?.click()); await sleep(1200);
   note('invoices: open detail', await has(head, /Gate passes:/, '.erp-modal'));
-  await click(head, 'Dispatch (gate pass)', { scope: '.erp-modal' });
-  await typeIn(head, 'input[placeholder="vehicle No"]', 'LEC-9', { scope: '.erp-modal' });
-  await click(head, 'Issue gate pass', { scope: '.erp-modal' }); note('invoices: dispatch issues gate pass', await has(head, /Gate pass issued/, '.erp-modal'));
+  note('invoices: gate pass made with the invoice', await has(head, /Gate passes:\s*\S+-GPO-\d+/, '.erp-modal') && !(await has(head, /Dispatch \(gate pass\)/, '.erp-modal')));
+  note('invoices: gate pass prints', await click(head, 'Gate pass', { scope: '.erp-modal', loose: true }) && (await opened(head)).some(u => u.includes('/print/gatepass/')));
   await click(head, 'Receive payment', { scope: '.erp-modal' });
   await head.evaluate(() => { const i = [...document.querySelectorAll('.erp-modal input[type=number]')].pop(); const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(i, '1000'); i.dispatchEvent(new Event('input', { bubbles: true })); });
   await click(head, 'Save', { scope: '.erp-modal' }); note('invoices: receive payment', await has(head, /Payment received/, '.erp-modal') && await has(head, /partly paid/, '.erp-modal'));
   await click(head, 'Sale return', { scope: '.erp-modal' });
   await head.evaluate(() => { const i = document.querySelector('.erp-modal input[type=number][min="0"]'); const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; setter.call(i, '1'); i.dispatchEvent(new Event('input', { bubbles: true })); });
   await typeIn(head, 'input[placeholder="Reason"]', 'extra', { scope: '.erp-modal' });
+  note('invoices: return refunds cash by default', await head.evaluate(() => [...document.querySelectorAll('.erp-modal label')].find(l => /Refund cash/.test(l.innerText))?.querySelector('input')?.checked === true));
   await click(head, 'Save return', { scope: '.erp-modal' }); note('invoices: sale return', await has(head, /Return saved/, '.erp-modal') && await has(head, /Returned/, '.erp-modal'));
   await click(head, 'Slip', { scope: '.erp-modal' }); await click(head, 'A4', { scope: '.erp-modal' }); note('invoices: print buttons', (await opened(head)).length === 2);
   await closeModal(head); await tab(head, 'Sale returns');
-  note('invoices: receive returned goods', await click(head, 'Receive goods') && await has(head, /Goods received back/));
+  note('returns: New return finds the invoice and opens the form', await click(head, 'New return') && await has(head, /choose the invoice/, '.erp-modal') && await click(head, 'Return items', { scope: '.erp-modal', wait: 1500 }) && await has(head, /Items coming back/, '.erp-modal') && await has(head, /can return/, '.erp-modal'));
+  note('invoice popup shows date and time', /\d{2}\/\d{2}\/\d{4}.*\d{2}:\d{2}/.test(await text(head, '[data-testid="invoice-time"]')));
+  await closeModal(head);
+  note('invoices: receive returned goods, credit deducted note', await click(head, 'Receive goods') && await has(head, /Goods received back\. Invoice .+ had a credit of Rs .+ was deducted from it\. Credit left: Rs/));
+  const lastInv = (await api(head, 'GET', '/selling/invoices?status=posted')).body.rows[0].docNo;
+  await click(head, 'New return');
+  await typeIn(head, 'input[placeholder^="Invoice no."]', lastInv, { scope: '.erp-modal' }); await head.keyboard.press('Enter'); await sleep(1500); await settle(head);
+  note('returns: Enter on an invoice number opens it', await has(head, /Items coming back/, '.erp-modal') && await has(head, new RegExp(lastInv), '.erp-modal'));
+  await closeModal(head);
+  note('returns: Open return form', await click(head, 'Open return') && await has(head, /no invoice/, '.erp-modal'));
+  await pickItem(head, 'Walnut', { scope: '.erp-modal' });
+  await typeIn(head, 'input[aria-label="Reason"]', 'UI open return', { scope: '.erp-modal' });
+  note('returns: Open return refunds by cash by default', await head.evaluate(() => document.querySelector('.erp-modal select[aria-label="Refund by"]')?.value === 'cash'));
+  await selectByText(head, 'select[aria-label="Refund by"]', 'Bank', { scope: '.erp-modal' }); await sleep(300);
+  note('returns: Open return saved', await click(head, 'Save open return', { scope: '.erp-modal' }) && await has(head, /Open return .* saved/) && await has(head, /Refund by bank/));
+  note('returns: Open return goods received', await clickInRow(head, /Open return/, 'Receive goods') && await has(head, /Goods received back/));
   await tab(head, 'Invoices'); await typeIn(head, 'input[placeholder="Invoice no."]', ''); await selectByText(head, '.erp-page select', ''); await selectByText(head, '.erp-page select:nth-of-type(2)', ''); await sleep(900);
-  await head.evaluate(() => [...document.querySelectorAll('.erp-page tbody tr')].find(r => r.innerText.includes('retail') && r.innerText.includes('paid'))?.click()); await sleep(1200);
-  await click(head, 'Cancel invoice', { scope: '.erp-modal' }); await typeIn(head, 'input[placeholder="Reason for cancelling"]', 'wrong item', { scope: '.erp-modal' });
+  await settle(head);
+  // Wait for the list and popup instead of a fixed pause; on failure record what the screen showed.
+  let cancelRow = null;
+  for (let i = 0; i < 20 && !cancelRow; i++) {
+    if (i) await sleep(500);
+    cancelRow = await head.evaluate(() => { const r = [...document.querySelectorAll('.erp-page tbody tr')].find(r => r.innerText.includes('retail') && r.innerText.includes('paid')); r?.click(); return r ? r.innerText.replace(/\s+/g, ' ').slice(0, 80) : null; });
+  }
+  await settle(head);
+  await head.waitForFunction(() => [...document.querySelectorAll('.erp-modal button')].some(b => b.innerText.trim() === 'Cancel invoice'), { timeout: 15000 }).catch(() => {});
+  await click(head, 'Cancel invoice', { scope: '.erp-modal' });
+  const reasonBox = await head.waitForSelector('.erp-modal input[placeholder="Reason for cancelling"]', { timeout: 15000 }).catch(() => null);
+  if (!reasonBox) console.log('   DEBUG cancel step', JSON.stringify({ cancelRow, modal: (await head.evaluate(() => document.querySelector('.erp-modal')?.innerText || 'no modal')).slice(0, 400), rows: await head.evaluate(() => document.querySelectorAll('.erp-page tbody tr').length) }));
+  await typeIn(head, 'input[placeholder="Reason for cancelling"]', 'wrong item', { scope: '.erp-modal' });
   await click(head, 'Cancel invoice', { scope: '.erp-modal', nth: 1 }); note('invoices: cancel invoice', await has(head, /Invoice cancelled/, '.erp-modal'));
   await closeModal(head);
   // print pages for gate pass + quotation
@@ -691,8 +858,40 @@ async function lhrFlows() {
   note('items: empty branch price removes override', !(await has(head, /999/)));
   await go(head, '/items');
   await head.evaluate(() => document.querySelector('.erp-page tbody tr button')?.click()); await sleep(900);
-  note('items: head sees common prices locked with the reason', await has(head, /only the Owner or Admin can change them/, '.erp-modal') && await head.evaluate(() => { const row = document.querySelector('.erp-modal tbody tr'); return [...row.querySelectorAll('input[type=number]')].filter(i => i.disabled).length >= 4; }));
+  note('items: head sees common prices locked with the reason', await has(head, /only the Owner can change them/, '.erp-modal') && await head.evaluate(() => { const row = document.querySelector('.erp-modal tbody tr'); return [...row.querySelectorAll('input[type=number]')].filter(i => i.disabled).length >= 4; }));
   await closeModal(head);
+  // Print settings: the branch head sets this branch only; the owner default stays for the others.
+  await go(head, '/settings');
+  note('settings: head sees branch print settings only', await has(head, /This branch only/) && !(await has(head, /Default for all branches/)));
+  await head.evaluate(() => { const s = document.querySelector('select[aria-label="Paper for Gate pass"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'thermal80'); s.dispatchEvent(new Event('change', { bubbles: true })); });
+  await click(head, 'Save print settings'); await sleep(800);
+  note('settings: head saves print settings for this branch', await has(head, /Print settings saved for this branch/) && (await api(head, 'GET', '/business/settings')).body['print.formats']?.gatepass === 'thermal80');
+  note('settings: other branch keeps the owner default', (await api(head, 'GET', '/business/settings/sources')).body.global['print.formats']?.gatepass === 'a5');
+  note('settings: head cannot change the default for all branches', (await api(head, 'PUT', '/business/settings', { values: { 'print.formats': { gatepass: 'a4' } } })).status === 403);
+  await click(head, 'Use owner default'); await sleep(800);
+  note('settings: branch back to owner default', await has(head, /now uses the owner default/) && (await api(head, 'GET', '/business/settings')).body['print.formats']?.gatepass === 'a5');
+  // No value on a printed slip or invoice may sit on top of another, on any paper.
+  const slipInv = (await api(head, 'GET', '/selling/invoices?status=posted&saleType=retail')).body.rows[0];
+  for (const paper of ['thermal58', 'thermal80', 'a5', 'a4']) {
+    await go(head, `/print/invoice/${slipInv.id}?layout=${paper}`, 1500);
+    const r = await head.evaluate(() => {
+      const sheet = document.querySelector('.print-sheet');
+      if (!sheet) return { ok: false, why: 'no sheet' };
+      const S = sheet.getBoundingClientRect();
+      const leaves = [...sheet.querySelectorAll('*')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()));
+      const boxes = leaves.flatMap(e => { const rg = document.createRange(); rg.selectNodeContents(e); return [...rg.getClientRects()].filter(b => b.width > 0).map(b => ({ b, t: e.innerText.slice(0, 20), e })); });
+      for (const x of boxes) if (x.b.left < S.left - 1 || x.b.right > S.right + 1) return { ok: false, why: `outside: ${x.t}` };
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], c = boxes[j];
+        if (a.e.contains(c.e) || c.e.contains(a.e)) continue;
+        const w = Math.min(a.b.right, c.b.right) - Math.max(a.b.left, c.b.left);
+        const h = Math.min(a.b.bottom, c.b.bottom) - Math.max(a.b.top, c.b.top);
+        if (w > 1 && h > 1) return { ok: false, why: `overlap: "${a.t}" / "${c.t}"` };
+      }
+      return { ok: boxes.length > 10, why: `${boxes.length} texts`, paper: sheet.dataset.paper };
+    });
+    note(`print: no overlapping values on ${paper}`, r.ok && r.paper === paper, r.why);
+  }
   await go(head, '/'); note('dashboard: branch head sees own warehouse', await has(head, /LHR|Lahore/));
   await go(head, '/users'); note('users: head sees only LHR staff', await has(head, /Sana/) && !(await has(head, /Bilal/)));
   await go(head, '/roles'); note('roles: head read-only list', await has(head, /Cashier/) && !(await has(head, /New role/)));
@@ -777,8 +976,8 @@ async function tourFlows() {
 
 async function smokeFlows() {
   // every other demo role opens each allowed page without JS/API errors; auditor sees cost; phone width
-  const USERS = [['auditor@erp.local', 'Demo1234', 'all'], ['admin@erp.local', 'Admin1234', 'all'], ['tariq.head@erp.local', 'Demo1234', 'FSD'], ['zain.cashier@erp.local', 'Demo1234', 'FSD'], ['saeed.store@erp.local', 'Demo1234', 'FSD']];
-  const ALL = ['/', '/pos', '/wholesale', '/invoices', '/customers', '/items', '/stock', '/purchases', '/transfers', '/gate', '/cash', '/approvals', '/business-reports', '/settings', '/users', '/roles', '/warehouses', '/hr', '/employees', '/attendance', '/leaves', '/payroll', '/change-password'];
+  const USERS = [['auditor@erp.local', 'Demo1234', 'all'], ['admin@erp.local', 'Admin1234', 'HO'], ['tariq.head@erp.local', 'Demo1234', 'FSD'], ['zain.cashier@erp.local', 'Demo1234', 'FSD'], ['saeed.store@erp.local', 'Demo1234', 'FSD']];
+  const ALL = ['/', '/pos', '/wholesale', '/invoices', '/customers', '/items', '/stock', '/purchases', '/purchases/orders/new', '/transfers', '/gate', '/cash', '/approvals', '/business-reports', '/settings', '/users', '/roles', '/warehouses', '/hr', '/employees', '/attendance', '/leaves', '/payroll', '/change-password'];
   for (const [e, p, w] of USERS) {
     const page = await session(e, p, w); if (!page) continue;
     const before = problems.length; const allowed = [];
@@ -821,11 +1020,319 @@ async function smokeFlows() {
   await owner._ctx.close();
 }
 
+// Shopkeeper delivery passes: separate priced passes, quantity correction, cancel on record, one invoice, Credit shows only the count.
+const page_has_modal = (page) => page.evaluate(() => !!document.querySelector('.erp-modal'));
+async function shopkeeperFlows() {
+  const owner = await session('owner@erp.local', 'Owner1234', 'LHR');
+  // This flow checks the gate step too, so the Owner's "Gate check" is on here (it is off by default).
+  await api(owner, 'PUT', '/business/settings', { values: { 'gatepass.verifyAtGate': true } });
+  const name = 'UI Daily Shop';
+  const c = await api(owner, 'POST', '/parties/customers', { name, phone: '03001112233', customerType: 'wholesale', priceType: 'wholesale', creditLimit: 900000 });
+  note('pass: customer made', c.status < 300, JSON.stringify(c.body).slice(0, 120));
+  await go(owner, '/customers');
+  await typeIn(owner, 'input[placeholder*="Search"]', name); await sleep(1200); await settle(owner);
+  note('pass: open customer', await clickInRow(owner, /UI Daily Shop/, 'Edit'));
+  await owner.click('input[aria-label="Daily billing shopkeeper"]');
+  note('pass: mark Daily billing', await click(owner, 'Save', { scope: '.erp-modal', loose: true }));
+  // Earlier flows use up stock: this flow brings its own, so it depends on nothing before it.
+  const found = (await api(owner, 'GET', '/catalog/variants/search?q=Walnut')).body[0];
+  const baseUnit = found.Units.find(u => u.isBase) || found.Units[0];
+  const added = await api(owner, 'POST', '/stock/adjustments', { reason: 'found', items: [{ variantId: found.id, unitId: baseUnit.unitId, qty: 1000, unitCost: 100 }] });
+  note('pass: test stock added', added.status < 300, JSON.stringify(added.body).slice(0, 160));
+  // A new shopkeeper can be added from the pass popup, and the price column is there before anything is chosen.
+  await go(owner, '/delivery-passes');
+  await click(owner, 'New pass', { loose: true }); await sleep(500);
+  await pickItem(owner, found.sku, { scope: '.erp-modal' });
+  note('pass: rate and amount columns always show', await has(owner, /Rate \/unit/, '.erp-modal') && await has(owner, /Amount/, '.erp-modal'));
+  note('pass: new shopkeeper from the popup', await click(owner, 'New shopkeeper', { loose: true, scope: '.erp-modal' }));
+  await owner.evaluate(() => { const all = document.querySelectorAll('.erp-modal'); const i = all[all.length - 1].querySelector('input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'UI Popup Shop'); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await owner.evaluate(() => { const all = document.querySelectorAll('.erp-modal'); [...all[all.length - 1].querySelectorAll('button')].find(b => b.innerText.trim() === 'Save customer').click(); }); await sleep(1500); await settle(owner);
+  const popupShop = await owner.evaluate(() => { const s = document.querySelector('select[aria-label="Shopkeeper"]'); return s?.options[s.selectedIndex]?.text; });
+  note('pass: new shopkeeper is selected', popupShop === 'UI Popup Shop', popupShop);
+  await owner.keyboard.press('Escape');
+  await go(owner, '/delivery-passes');
+  const makePass = async (qty) => {
+    await click(owner, 'New pass', { loose: true }); await sleep(500);
+    await selectByText(owner, 'select[aria-label="Shopkeeper"]', name); await sleep(300);
+    await pickItem(owner, found.sku, { scope: '.erp-modal' });
+    await owner.evaluate((q) => { const i = document.querySelector('.erp-modal table input[type=number]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, q); i.dispatchEvent(new Event('input', { bubbles: true })); }, String(qty));
+    await sleep(1200); await settle(owner);
+    const total = await text(owner, '[data-testid="pass-total"]');
+    const made = await click(owner, 'Issue pass', { scope: '.erp-modal' });
+    await sleep(800);
+    return { total, made };
+  };
+  const first = await makePass(3);
+  note('pass: exact price before issue', /Pass total: [1-9]/.test(first.total), first.total);
+  note('pass: issue first', first.made && await has(owner, /issued for/));
+  const second = await makePass(2);
+  note('pass: issue second as a separate pass', second.made && await has(owner, /issued for/) && !(await page_has_modal(owner)), (await text(owner, '.erp-modal')).slice(0, 300));
+  const list = (await api(owner, 'GET', '/delivery-passes?state=unbilled')).body.filter(p => p.partyName === name);
+  note('pass: two separate passes with their own items', list.length === 2 && list.every(p => p.Items.length === 1), `count ${list.length}`);
+  const [newer, older] = list;
+  await go(owner, `/print/gatepass/${older.id}?layout=a5`, 1200);
+  const printed = await text(owner);
+  note('pass: print has rate and total of this pass only', /DELIVERY GATE PASS/.test(printed) && /Total of this pass/.test(printed) && !printed.includes(newer.docNo));
+  await go(owner, '/delivery-passes');
+  note('pass: shopkeeper listed as unbilled', await clickInRow(owner, /UI Daily Shop/, 'Open'));
+  note('pass: passes waiting at the gate cannot be selected', !(await has(owner, /Invoice lines/, '.erp-modal')));
+  await clickInRow(owner, new RegExp(older.docNo), 'View');
+  await sleep(500);
+  const typeLast = async (selector, value) => owner.evaluate((s, v) => { const all = document.querySelectorAll('.erp-modal'); const el = all[all.length - 1].querySelector(s); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); }, selector, value);
+  const clickLast = async (label) => owner.evaluate((l) => { const all = document.querySelectorAll('.erp-modal'); const b = [...all[all.length - 1].querySelectorAll('button')].find(x => x.innerText.trim() === l && !x.disabled); if (!b) return false; b.click(); return true; }, label);
+  await typeLast('input[aria-label^="Qty"]', '2'); await typeLast('input[aria-label="Reason"]', 'Counted wrong'); await sleep(300);
+  note('pass: quantity edit saved', await clickLast('Save changes')); await sleep(1500); await settle(owner);
+  const edited = (await api(owner, 'GET', `/delivery-passes/${older.id}`)).body;
+  note('pass: total follows the new quantity', Number(edited.Items[0].qty) === 2 && edited.revision === 1 && Math.abs(Number(edited.totalAmount) - Number(older.totalAmount) * 2 / 3) < 0.05, `${edited.totalAmount}`);
+  note('pass: edit history shows who and why', edited.history.some(h => h.action === 'edited' && h.reason === 'Counted wrong' && h.User?.name));
+  await owner.keyboard.press('Escape');
+  await api(owner, 'POST', `/gate-passes/${older.id}/verify`, {});
+  await api(owner, 'POST', `/gate-passes/${newer.id}/verify`, {});
+  await go(owner, '/credit');
+  note('credit: shows the passes as a count without money', await clickInRow(owner, /UI Daily Shop/, '2 · View passes') && await has(owner, /not part of the credit/, '.erp-modal'));
+  await go(owner, '/delivery-passes');
+  await clickInRow(owner, /UI Daily Shop/, 'Open'); await sleep(1500); await settle(owner);
+  note('pass: invoice lines joined for the selected passes', await has(owner, /Invoice lines/, '.erp-modal'));
+  const totalText = await text(owner, '[data-testid="bill-total"]');
+  note('pass: bill total equals both passes', totalText.includes('2 pass'), totalText);
+  note('pass: create invoice', await click(owner, 'Create invoice', { scope: '.erp-modal' })); await sleep(800);
+  note('pass: invoice made', await has(owner, /Invoice .* made for/));
+  const billed = (await api(owner, 'GET', `/delivery-passes/${older.id}`)).body;
+  note('pass: locked after billing', !!billed.billedInvoiceId);
+  await go(owner, `/print/invoice/${billed.billedInvoiceId}?layout=a4`, 1200);
+  note('pass: invoice prints the pass numbers', await has(owner, /Gate passes:/));
+  const extra = (await api(owner, 'POST', '/delivery-passes', { customerId: c.body.id, items: older.Items.map(i => ({ variantId: i.variantId, unitId: i.unitId, qty: 1 })) })).body;
+  await api(owner, 'POST', `/delivery-passes/${extra.id}/cancel`, { reason: 'Wrong shopkeeper' });
+  await go(owner, '/delivery-passes'); await tab(owner, 'Day-wise history');
+  note('pass: cancelled pass stays on record', await has(owner, /cancelled/) && await has(owner, new RegExp(extra.docNo)));
+  await tab(owner, 'Edit history');
+  note('pass: edit history page', await has(owner, /Counted wrong/) && await has(owner, /Wrong shopkeeper/));
+  await owner._ctx.close();
+  const cashier = await session('zain.cashier@erp.local', 'Demo1234', 'FSD');
+  await go(cashier, '/delivery-passes');
+  note('pass: counter staff can open and issue', await has(cashier, /Gate pass/) && await countBtn(cashier, 'New pass') === 1);
+  note('pass: counter staff has no edit history', await countBtn(cashier, 'Edit history') === 0);
+  await cashier._ctx.close();
+  // Gate check off (the default): no Gate check menu, the pass menu is called Gate pass, a new pass can be billed at once
+  const boss = await session('owner@erp.local', 'Owner1234', 'LHR');
+  await go(boss, '/settings');
+  const box = await boss.evaluateHandle(() => [...document.querySelectorAll('label')].find(l => l.innerText.includes('Gate check'))?.querySelector('input'));
+  note('gate check: switch on Business settings', !!(await box.asElement()) && await boss.evaluate(b => b.checked, box));
+  await box.asElement().click(); await sleep(1500); await settle(boss);
+  await go(boss, '/delivery-passes');
+  const links = await boss.evaluate(() => [...document.querySelectorAll('.erp-sidebar a')].map(a => `${a.innerText.trim()}|${new URL(a.href).pathname}`));
+  note('gate check off: menu "Gate pass" opens the passes, no Gate check menu', links.includes('Gate pass|/delivery-passes') && !links.some(l => l.endsWith('|/gate')), links.filter(l => /gate|pass/i.test(l)).join(', '));
+  const fresh = (await api(boss, 'POST', '/delivery-passes', { customerId: c.body.id, items: [{ variantId: older.Items[0].variantId, unitId: older.Items[0].unitId, qty: 1 }] })).body;
+  await go(boss, '/delivery-passes');
+  await clickInRow(boss, /UI Daily Shop/, 'Open'); await sleep(1500); await settle(boss);
+  note('gate check off: a new pass can be selected for the invoice at once', await has(boss, /Invoice lines/, '.erp-modal') && !(await has(boss, /Waiting at gate/i, '.erp-modal')), fresh.docNo);
+  await boss._ctx.close();
+}
+
+// Buttons, links and fields that sit under something else (overlap), and pages wider than the screen.
+const layoutIssues = (page) => page.evaluate(() => {
+  const out = [];
+  const shown = (el) => { const st = getComputedStyle(el); return st.visibility !== 'hidden' && st.display !== 'none' && Number(st.opacity) > 0.05; };
+  // the point must be inside every scrolling/clipping parent (a table scrolled sideways is not an overlap)
+  const insideClips = (el, x, y) => {
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const st = getComputedStyle(p);
+      if (/(hidden|auto|scroll|clip)/.test(st.overflow + st.overflowX + st.overflowY)) {
+        const r = p.getBoundingClientRect();
+        if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false;
+      }
+    }
+    return true;
+  };
+  const name = (el) => (el.innerText || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.name || el.tagName).trim().replace(/\s+/g, ' ').slice(0, 30);
+  // With a window or the phone menu open, only what is inside it must be usable (the page behind is meant to be covered).
+  const layers = [...document.querySelectorAll('.ak-back, .erp-modal, [aria-modal="true"], .erp-sidebar.open')].filter(shown);
+  const scope = layers.length ? layers[layers.length - 1] : document;
+  for (const el of scope.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea')) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 6 || r.height < 6 || !shown(el)) continue;
+    const x = r.left + r.width / 2; const y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight || !insideClips(el, x, y)) continue;
+    const top = document.elementFromPoint(x, y);
+    if (!top || top === el || el.contains(top) || top.contains(el)) continue;
+    const lab = el.closest('label'); if (lab && lab.contains(top)) continue;
+    const tl = top.closest('label'); if (tl && tl.contains(el)) continue;
+    out.push(`"${name(el)}" under ${top.tagName.toLowerCase()}${top.className && typeof top.className === 'string' ? '.' + top.className.split(' ')[0] : ''} "${name(top)}"`);
+  }
+  // the fixed bell must not sit on any part of a button or field
+  const bell = document.querySelector('.notif-bell > button');
+  if (bell && scope === document) {
+    const br = bell.getBoundingClientRect();
+    for (const el of document.querySelectorAll('button, a[href], input:not([type=hidden]), select, textarea')) {
+      if (el.closest('.notif-bell') || !shown(el)) continue;
+      const r = el.getBoundingClientRect();
+      const w = Math.min(r.right, br.right) - Math.max(r.left, br.left); const h = Math.min(r.bottom, br.bottom) - Math.max(r.top, br.top);
+      const cx = Math.max(r.left, br.left) + w / 2; const cy = Math.max(r.top, br.top) + h / 2;
+      if (w > 2 && h > 2 && insideClips(el, cx, cy) && !bell.contains(el)) out.push(`"${name(el)}" under the notification bell`);
+    }
+  }
+  if (document.documentElement.scrollWidth > innerWidth + 2) out.push(`page wider than screen (${document.documentElement.scrollWidth} > ${innerWidth})`);
+  return out;
+});
+
+async function layoutFlows() {
+  // Public pages: landing, attendance window, sign in, forgot password at phone / tablet / desktop
+  const ctx = await browser.createBrowserContext();
+  const pub = await ctx.newPage();
+  pub.on('pageerror', e => problems.push(`[js] public ${pub.url()} ${e.message}`));
+  for (const [w, h] of [[390, 844], [820, 1180], [1500, 950]]) {
+    await pub.setViewport({ width: w, height: h });
+    await pub.goto(`${BASE}/`, { waitUntil: 'networkidle0' }); await sleep(600);
+    let issues = await layoutIssues(pub);
+    note(`layout ${w}px: landing, nothing overlaps`, !issues.length, issues.slice(0, 5).join('; '));
+    await pub.evaluate(() => [...document.querySelectorAll('button')].find(b => /Attendance/.test(b.innerText) && b.offsetParent)?.click()); await sleep(500);
+    issues = await layoutIssues(pub);
+    note(`layout ${w}px: attendance window opens, nothing overlaps`, !!(await pub.$('[data-testid="attendance-kiosk"]')) && !issues.length, issues.slice(0, 5).join('; '));
+    await pub.goto(`${BASE}/login`, { waitUntil: 'networkidle0' }); await sleep(500);
+    issues = await layoutIssues(pub);
+    note(`layout ${w}px: sign in, nothing overlaps`, !issues.length, issues.slice(0, 5).join('; '));
+    await pub.evaluate(() => [...document.querySelectorAll('button')].find(b => /Forgot password/.test(b.innerText))?.click()); await sleep(400);
+    issues = await layoutIssues(pub);
+    note(`layout ${w}px: forgot password, nothing overlaps`, !!(await pub.$('[data-testid="forgot-form"]')) && !issues.length, issues.slice(0, 5).join('; '));
+  }
+  // Attendance on the real backend: check in, again (already checked in), check out
+  await pub.setViewport({ width: 390, height: 844 });
+  await pub.goto(`${BASE}/`, { waitUntil: 'networkidle0' }); await sleep(500);
+  await pub.evaluate(() => [...document.querySelectorAll('button')].find(b => /Attendance/.test(b.innerText) && b.offsetParent)?.click()); await sleep(400);
+  const kiosk = async (tab, login, pass) => {
+    await pub.evaluate((t) => [...document.querySelectorAll('.ak-tabs button')].find(b => b.innerText.includes(t)).click(), tab);
+    await pub.click('#ak-login', { clickCount: 3 }); await pub.keyboard.press('Backspace');
+    await pub.type('#ak-login', login); await pub.type('#ak-pass', pass);
+    const before = await text(pub, '[data-testid="attendance-result"]');
+    await pub.click('.ak-go');
+    // wait for the new answer (slow machine): the result box text changes
+    await pub.waitForFunction((b) => { const el = document.querySelector('[data-testid="attendance-result"]'); return el && el.innerText !== b && !document.querySelector('.ak-go[disabled]'); }, { timeout: 15000 }, before).catch(() => {});
+    return text(pub, '[data-testid="attendance-result"]');
+  };
+  await kiosk('Check Out', 'zain.cashier@erp.local', 'Demo1234'); // start from checked out
+  const first = await kiosk('Check In', 'zain.cashier@erp.local', 'Demo1234');
+  note('attendance: check in from the public page', /you are checked in/.test(first), first);
+  note('attendance: second check in says already checked in', /already checked in/.test(await kiosk('Check In', 'zain.cashier@erp.local', 'Demo1234')));
+  note('attendance: wrong password refused', /Invalid username or password/.test(await kiosk('Check In', 'zain.cashier@erp.local', 'wrong-pass1')));
+  note('attendance: check out shows time worked', /Time worked/.test(await kiosk('Check Out', 'zain.cashier@erp.local', 'Demo1234')));
+  await ctx.close();
+
+  // Signed in: dark/light button, no Arabic button, every screen at desktop / tablet / phone without overlaps
+  const page = await session('owner@erp.local', 'Owner1234', 'all');
+  note('menu: no Arabic language button', !(await has(page, /عربي/)));
+  const mode = () => page.evaluate(() => localStorage.getItem('erp_mode'));
+  const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  const m0 = await mode(); const b0 = await bg();
+  await page.click('.erp-sidebar [data-testid="theme-toggle"]'); await sleep(500);
+  const m1 = await mode(); const b1 = await bg();
+  note('appearance: one button switches light / dark', m0 !== m1 && ['light', 'dark'].includes(m1) && b0 !== b1, `${m0}→${m1} ${b0}→${b1}`);
+  await page.click('.erp-sidebar [data-testid="theme-toggle"]'); await sleep(500);
+  note('appearance: the button switches back', (await mode()) !== m1);
+  const ROUTES = ['/', '/pos', '/wholesale', '/invoices', '/customers', '/credit', '/items', '/stock', '/purchases', '/purchases/orders/new', '/transfers', '/delivery-passes', '/cash', '/approvals', '/business-reports', '/settings', '/users', '/roles', '/warehouses', '/hr', '/employees', '/attendance', '/leaves', '/payroll'];
+  for (const [w, h] of [[1500, 950], [820, 1180], [390, 844]]) {
+    await page.setViewport({ width: w, height: h });
+    const bad = [];
+    for (const r of ROUTES) {
+      await go(page, r, 900);
+      if (new URL(page.url()).pathname !== r) continue;
+      const issues = await layoutIssues(page);
+      if (issues.length) bad.push(`${r}: ${issues.slice(0, 3).join('; ')}`);
+    }
+    note(`layout ${w}px: ${ROUTES.length} screens, nothing overlaps, no sideways scroll`, !bad.length, bad.slice(0, 8).join(' | '));
+    if (w === 1500) {
+      // icon-only sidebar: narrower menu, wider page, same checks
+      await go(page, '/');
+      await page.click('[data-testid="sidebar-collapse"]'); await sleep(500);
+      const sw = await page.evaluate(() => document.querySelector('.erp-sidebar').getBoundingClientRect().width);
+      const mini = [];
+      for (const r of ROUTES) {
+        await go(page, r, 900);
+        if (new URL(page.url()).pathname !== r) continue;
+        const issues = await layoutIssues(page);
+        if (issues.length) mini.push(`${r}: ${issues.slice(0, 3).join('; ')}`);
+      }
+      const titles = await page.evaluate(() => [...document.querySelectorAll('.erp-sidebar nav a')].filter(a => a.title).length);
+      note('sidebar: collapses to icons with names on hover, nothing overlaps', sw < 100 && titles > 5 && !mini.length, `${sw}px ${mini.slice(0, 6).join(' | ')}`);
+      await page.click('[data-testid="sidebar-collapse"]'); await sleep(500);
+      note('sidebar: opens again', await page.evaluate(() => document.querySelector('.erp-sidebar').getBoundingClientRect().width) > 200);
+    }
+    if (w === 390) {
+      await go(page, '/');
+      await page.click('.erp-topbar [data-testid="theme-toggle"]'); await sleep(400);
+      note('phone: dark / light button in the top bar', (await mode()) !== null);
+      await page.click('.erp-topbar [data-testid="theme-toggle"]'); await sleep(300);
+      await page.click('.erp-topbar button[aria-label="Menu"]'); await sleep(500);
+      const issues = await layoutIssues(page);
+      note('phone: menu drawer opens, nothing overlaps', !issues.length, issues.slice(0, 5).join('; '));
+    }
+  }
+  await page._ctx.close();
+}
+
+// ---------------------------------------------------------------- owner feedback from local testing (2026-12)
+async function feedbackFlows() {
+  const owner = await session('owner@erp.local', 'Owner1234', 'HO');
+  if (!owner) return;
+  // Items: the Down arrow on the last size row never adds a row; a used barcode names the item that has it
+  await go(owner, '/items');
+  const used = (await api(owner, 'GET', '/catalog/products?search=Walnut')).body?.[0]?.Variants?.find(v => v.barcode) || (await api(owner, 'GET', '/catalog/products?search=Walnut')).body?.[0]?.Variants?.[0];
+  await click(owner, 'Add item', { loose: true });
+  await owner.type('.erp-modal input[required]', 'UI Barcode Copy');
+  const firstSize = await owner.$('.erp-modal table tbody input[type=number]');
+  await firstSize.click(); await firstSize.type('9');
+  await owner.keyboard.press('ArrowDown'); await sleep(300);
+  note('items: Down arrow does not add a size row', (await owner.$$('.erp-modal table tbody tr')).length === 1);
+  await owner.evaluate((code) => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const row = document.querySelector('.erp-modal table tbody tr');
+    const inputs = [...row.querySelectorAll('input')];
+    const sku = inputs.find(i => i.type !== 'number');
+    set.call(sku, code); sku.dispatchEvent(new Event('input', { bubbles: true }));
+  }, used?.sku || 'X');
+  await click(owner, 'Save item', { scope: '.erp-modal', wait: 1300 });
+  note('items: a used code says which item has it, inside the form', await has(owner, /Item code \(SKU\) ".+" is already used by .+\. Type a different code/, '[data-testid="item-error"]'), await text(owner, '.erp-modal [data-testid="item-error"]'));
+  await closeModal(owner);
+  // Items: zero-stock export in the import layout; Stock: its own export
+  dropDownloads(/^items-zero-stock-|^stock-/);
+  await menuPick(owner, 'items-export', 'Zero-stock items only'); await sleep(1500);
+  const zf = downloaded(/^items-zero-stock-.*\.xlsx$/);
+  const zrows = zf ? XLSX.utils.sheet_to_json(XLSX.readFile(path.join(OUT, zf)).Sheets.Items) : [];
+  note('items: zero-stock export has only sizes without stock, in the import layout', !!zf && zrows.every(r => !(Number(r['Stock HO'] ?? r.stock_HO ?? 0) > 0)) && Object.keys(zrows[0] || { 'Item name': 1 }).includes('Item name'), `${zf} ${zrows.length} rows`);
+  await go(owner, '/stock');
+  await owner.click('[data-testid="stock-export"]'); await sleep(1500);
+  note('stock: export downloads the stock list', !!downloaded(/^stock-\d{4}-\d\d-\d\d\.xlsx$/));
+  // Sale: the line shows the stock and warns at once when the quantity is more than the stock
+  await go(owner, '/pos');
+  await pickItem(owner, 'Walnut');
+  await owner.evaluate(() => { const i = document.querySelector('.sale-grid tbody input[aria-label="Quantity"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '999999'); i.dispatchEvent(new Event('input', { bubbles: true })); });
+  await sleep(500);
+  note('sale: stock shortage shown on the line at once', await has(owner, /Not enough stock: only|Out of stock/, '.sale-grid') && await owner.evaluate(() => [...document.querySelectorAll('.sale-summary button')].find(b => /Save/.test(b.innerText))?.disabled === true));
+  // Skip the first password change (a user made by the owner with a temporary password)
+  const role = (await api(owner, 'GET', '/roles')).body?.find(r => r.code === 'cashier');
+  const wh = (await api(owner, 'GET', '/warehouses')).body?.find(w => w.code === 'HO');
+  const u = await api(owner, 'POST', '/users', { name: 'UI Skip User', email: 'ui.skip@erp.local', phone: '03995550001', password: 'Temp12345', assignments: [{ warehouseId: wh?.id, roleId: role?.id }] });
+  await owner._ctx.close();
+  if (u.status < 300) {
+    const ctx = await browser.createBrowserContext();
+    const page = await ctx.newPage();
+    page.on('pageerror', e => problems.push(`[js] skip-user ${e.message}`));
+    await page.evaluateOnNewDocument(() => { try { localStorage.setItem('erp_tour_auto', 'off'); } catch (e) { /* ignore */ } });
+    await page.goto(`${BASE}/login`, { waitUntil: 'load' });
+    await page.type('input[autocomplete="username"]', 'ui.skip@erp.local');
+    await page.type('input[type="password"]', 'Temp12345');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 15000 }).catch(() => {}), page.keyboard.press('Enter')]);
+    await sleep(2000);
+    await page.click('[data-testid="cp-skip"]').catch(() => {}); await sleep(2500); await settle(page);
+    note('change password: Skip for now opens the app', !(await page.$('[data-testid="cp-skip"]')) && !page.url().includes('/login') && !page.url().includes('/change-password'), page.url());
+    await ctx.close();
+  } else note('change password: test user made', false, JSON.stringify(u.body));
+}
+
 (async () => {
   browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: 'new' });
   const t0 = Date.now();
   const only = process.env.ONLY; // ONLY=tourFlows node full.js → run one group while developing
-  for (const fn of [ownerFlows, newUserFlow, hoFlows, lhrFlows, tourFlows, smokeFlows].filter(f => !only || f.name === only)) {
+  for (const fn of [ownerFlows, newUserFlow, hoFlows, lhrFlows, shopkeeperFlows, feedbackFlows, tourFlows, smokeFlows, layoutFlows].filter(f => !only || only.split(',').includes(f.name))) {
     try { await fn(); } catch (e) { problems.push(`[crash ${fn.name}] ${e.message} ${(e.stack.split(String.fromCharCode(10))[1] || '')}`); }
   }
   try {

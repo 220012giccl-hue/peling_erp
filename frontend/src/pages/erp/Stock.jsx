@@ -3,7 +3,9 @@ import React, { useState } from 'react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg, Badge } from '../../components/ui';
-import { Table, Tabs, useLoad, money, qtyFmt, dateTimeFmt, Status, ItemPicker, unitsOf, NeedWarehouse } from '../../components/erp/common';
+import { Download } from 'lucide-react';
+import { Table, Tabs, useLoad, money, qtyFmt, dateTimeFmt, Status, ItemPicker, unitsOf, NeedWarehouse, localDay } from '../../components/erp/common';
+import { writeBook } from '../../components/erp/xlsx';
 
 const Stock = () => {
   const { can } = useAuth();
@@ -23,6 +25,14 @@ const Stock = () => {
 
   const rows = (stock.data || []).filter(r => !filter || `${r.ProductVariant?.Product?.name} ${r.ProductVariant?.sizeLabel} ${r.ProductVariant?.sku}`.toLowerCase().includes(filter.toLowerCase()));
   const totalValue = rows.reduce((a, r) => a + Number(r.stockValue || 0), 0);
+
+  // Export the stock list as it is shown (filter and "Low stock only" applied).
+  const exportStock = () => {
+    const head = ['Warehouse', 'Item', 'Size', 'SKU', 'Stock', 'Pieces', 'Reserved', 'In transit', ...(can('cost.view') ? ['Avg cost /pc', 'Value'] : [])];
+    const data = rows.map(r => [r.Warehouse?.code || '', r.ProductVariant?.Product?.name || '', r.ProductVariant?.sizeLabel || '', r.ProductVariant?.sku || '', r.display || '',
+      Number(r.qty) || 0, Number(r.reservedQty) || 0, Number(r.inTransitQty) || 0, ...(can('cost.view') ? [Number(r.avgCost) || 0, Number(r.stockValue) || 0] : [])]);
+    writeBook(`stock-${localDay()}`, [{ name: 'Stock', rows: [head, ...data] }], 'xlsx');
+  };
 
   const addLine = (v) => {
     const units = unitsOf(v);
@@ -61,6 +71,7 @@ const Stock = () => {
             <input placeholder="Filter item / size / SKU" style={{ ...inputStyle, maxWidth: 300 }} value={filter} onChange={e => setFilter(e.target.value)} />
             <label style={{ display: 'flex', gap: 6, fontWeight: 700, fontSize: 13 }}><input type="checkbox" checked={lowOnly} onChange={e => setLowOnly(e.target.checked)} /> Low stock only</label>
             {can('cost.view') && <span style={{ marginLeft: 'auto', fontWeight: 800 }}>Stock value: {money(totalValue)}</span>}
+            <Button variant="ghost" data-testid="stock-export" disabled={!rows.length} onClick={exportStock} style={{ marginLeft: can('cost.view') ? 0 : 'auto' }}><Download size={15} /> Export</Button>
           </div>
           <Table rows={rows} empty={stock.loading ? 'Loading...' : 'No stock'} onRow={r => can('stock.movements.view') && setLedgerFor(r)} columns={[
             { label: 'Warehouse', render: r => r.Warehouse?.code },
@@ -83,14 +94,16 @@ const Stock = () => {
           {tab === 'adjust' ? (
             <Table rows={adjustments.data || []} columns={[
               { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateTimeFmt(r.date) }, { label: 'Reason', key: 'reason' },
-              { label: 'Items', wrap: true, render: r => r.Items.map(i => `${i.ProductVariant?.Product?.name} ${i.ProductVariant?.sizeLabel}: ${Number(i.qtyPcs) > 0 ? '+' : ''}${qtyFmt(i.qtyPcs)} pcs`).join(', ') },
+              { label: 'Items', render: r => r.Items.map(i => <div key={i.id}>{i.ProductVariant?.Product?.name} {i.ProductVariant?.sizeLabel}</div>) },
+              { label: 'Qty', align: 'right', render: r => r.Items.map(i => <div key={i.id}><b>{Number(i.qtyPcs) > 0 ? '+' : ''}{qtyFmt(i.qtyPcs)}</b> pcs</div>) },
               ...(can('cost.view') ? [{ label: 'Value', align: 'right', render: r => money(r.totalValue) }] : []),
               { label: 'Status', render: r => <Status value={r.status} /> },
             ]} />
           ) : (
             <Table rows={counts.data || []} columns={[
               { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateTimeFmt(r.date) },
-              { label: 'Differences', wrap: true, render: r => r.Items.filter(i => Number(i.diffQty)).map(i => `${i.ProductVariant?.Product?.name} ${i.ProductVariant?.sizeLabel}: ${qtyFmt(i.diffQty)}`).join(', ') || 'none' },
+              { label: 'Differences', render: r => r.Items.filter(i => Number(i.diffQty)).map(i => <div key={i.id}>{i.ProductVariant?.Product?.name} {i.ProductVariant?.sizeLabel}</div>) },
+              { label: 'Qty', align: 'right', render: r => { const diff = r.Items.filter(i => Number(i.diffQty)); return diff.length ? diff.map(i => <div key={i.id}><b>{Number(i.diffQty) > 0 ? '+' : ''}{qtyFmt(i.diffQty)}</b> pcs</div>) : 'none'; } },
               { label: 'Status', render: r => <Status value={r.status} /> },
             ]} />
           )}

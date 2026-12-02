@@ -2,7 +2,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X } from 'lucide-react';
+import { X, Eye, EyeOff } from 'lucide-react';
 
 export const inputStyle = {
   width: '100%', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-main)',
@@ -75,6 +75,20 @@ export const Modal = ({ open, onClose, title, width = 560, children }) => create
   </AnimatePresence>,
   document.body,
 );
+
+// Password field with an eye button to show or hide what was typed.
+export const PasswordInput = ({ style, ...rest }) => {
+  const [show, setShow] = React.useState(false);
+  return (
+    <div style={{ position: 'relative' }}>
+      <input {...rest} type={show ? 'text' : 'password'} style={{ ...inputStyle, ...style, paddingRight: 44 }} />
+      <button type="button" onClick={() => setShow(s => !s)} aria-label={show ? 'Hide password' : 'Show password'} title={show ? 'Hide password' : 'Show password'}
+        style={{ position: 'absolute', right: 6, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', padding: 6, color: 'var(--text-muted)', display: 'flex' }}>
+        {show ? <EyeOff size={18} /> : <Eye size={18} />}
+      </button>
+    </div>
+  );
+};
 
 export const Notice = ({ type = 'info', children }) => {
   const c = { info: ['#eff6ff', '#1d4ed8'], error: ['#fef2f2', '#b91c1c'], success: ['#f0fdf4', '#15803d'], warn: ['#fffbeb', '#b45309'] }[type];

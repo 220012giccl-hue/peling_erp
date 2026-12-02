@@ -7,11 +7,12 @@ const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
 const permit = require('../middleware/permit');
 const { handle, protect } = require('../utils/http');
+const dates = require('../utils/dates');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
 
-const q = (sql, replacements) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+const q = (sql, replacements) => sequelize.query(sql, { replacements: dates.utcParams(replacements), type: QueryTypes.SELECT });
 const n = (v) => Math.round(Number(v || 0) * 100) / 100;
 
 function scope(req, alias) {
@@ -20,16 +21,15 @@ function scope(req, alias) {
 }
 
 function period(req) {
-  const now = new Date();
-  const from = req.query.from ? new Date(req.query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
-  const to = req.query.to ? new Date(`${req.query.to}T23:59:59`) : now;
-  return { from, to };
+  const fromDay = req.query.from || dates.monthStart();
+  const toDay = req.query.to || dates.today();
+  return { from: dates.dayStart(fromDay), to: dates.dayEnd(toDay), fromDay, toDay };
 }
 
 // ---------------- dashboard ----------------
 router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle(async (req) => {
-  const { from, to } = period(req);
-  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const { from, to, fromDay, toDay } = period(req);
+  const today = dates.dayStart(dates.today());
   const s = (a) => scope(req, a);
   const r = (a, extra = {}) => ({ from, to, today, wids: s(a).wids, ...extra });
 
@@ -54,12 +54,13 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
   const cash = await q(`SELECT a.warehouseId, a.type, SUM(a.openingBalance) + COALESCE((SELECT SUM(CASE WHEN c.direction='in' THEN c.amount ELSE -c.amount END) FROM cash_book c WHERE c.cashAccountId IN
       (SELECT id FROM cash_accounts a2 WHERE a2.warehouseId=a.warehouseId AND a2.type=a.type)), 0) balance
     FROM cash_accounts a WHERE 1=1 ${s('a').clause} GROUP BY a.warehouseId, a.type`, r('a'));
-  const expenses = await q(`SELECT e.warehouseId, SUM(e.amount) total FROM expenses e WHERE e.status='approved' AND e.docNo IS NOT NULL AND e.date BETWEEN :from AND :to ${s('e').clause} GROUP BY e.warehouseId`, { ...r('e'), from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10) });
+  const expenses = await q(`SELECT e.warehouseId, SUM(e.amount) total FROM expenses e WHERE e.status='approved' AND e.docNo IS NOT NULL AND e.date BETWEEN :from AND :to ${s('e').clause} GROUP BY e.warehouseId`, { ...r('e'), from: fromDay, to: toDay });
 
   const inTransitWh = req.scope.warehouseId ? [req.scope.warehouseId] : req.scope.warehouseIds;
   const [transit] = await q(`SELECT COUNT(*) cnt FROM stock_transfers t WHERE t.status='dispatched' ${inTransitWh ? 'AND (t.warehouseId IN (:wids) OR t.toWarehouseId IN (:wids))' : ''}`, { wids: inTransitWh });
-  const [returnables] = await q(`SELECT COUNT(*) cnt FROM gate_passes g WHERE g.type='returnable_out' AND g.status='verified' AND g.expectedReturnDate < CURDATE() ${s('g').clause}`, r('g'));
+  const [returnables] = await q(`SELECT COUNT(*) cnt FROM gate_passes g WHERE g.type='returnable_out' AND g.status='verified' AND g.expectedReturnDate < ${dates.sqlToday} ${s('g').clause}`, r('g'));
   const [pendingGate] = await q(`SELECT COUNT(*) cnt FROM gate_passes g WHERE g.status='issued' ${s('g').clause}`, r('g'));
+  const [unbilledPasses] = await q(`SELECT COUNT(*) cnt FROM gate_passes g WHERE g.type='shop_delivery' AND g.billedInvoiceId IS NULL AND g.status IN ('issued','verified','rejected') ${s('g').clause}`, r('g'));
   const [approvals] = await q(`SELECT COUNT(*) cnt FROM approvals ap WHERE ap.status='pending' ${s('ap').clause}`, r('ap'));
 
   const topProducts = await q(`SELECT p.name, v.sizeLabel, SUM(it.qtyPcs) qtyPcs, SUM(it.lineTotal) total
@@ -69,7 +70,7 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
     WHERE i.status='posted' AND c.isWalkIn = 0 AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause} GROUP BY c.id, c.name ORDER BY total DESC LIMIT 10`, r('i'));
   const topSalesmen = await q(`SELECT u.name, COUNT(*) cnt, SUM(i.grandTotal - i.returnedAmount) total FROM invoices i JOIN users u ON u.id=i.salesmanUserId
     WHERE i.status='posted' AND i.invoiceDate BETWEEN :from AND :to ${s('i').clause} GROUP BY u.id, u.name ORDER BY total DESC LIMIT 10`, r('i'));
-  const daily = await q(`SELECT DATE(r.postedAt) day, SUM(r.amount) received FROM customer_receipts r WHERE r.status='posted' AND r.postedAt BETWEEN :from AND :to ${s('r').clause} GROUP BY DATE(r.postedAt) ORDER BY day`, r('r'));
+  const daily = await q(`SELECT ${dates.sqlDay('r.postedAt')} day, SUM(r.amount) received FROM customer_receipts r WHERE r.status='posted' AND r.postedAt BETWEEN :from AND :to ${s('r').clause} GROUP BY ${dates.sqlDay('r.postedAt')} ORDER BY day`, r('r'));
 
   // Per-warehouse comparison
   const warehouses = await Warehouse.findAll({ attributes: ['id', 'code', 'name'], where: inTransitWh ? { id: inTransitWh } : {} });
@@ -98,7 +99,7 @@ router.get('/dashboard', permit.any(['dashboard.view', 'dashboard.all']), handle
 
   return protect(req, {
     period: { from, to }, total, byWarehouse: byWh,
-    counts: { inTransit: Number(transit.cnt), overdueReturnables: Number(returnables.cnt), pendingGatePasses: Number(pendingGate.cnt), pendingApprovals: Number(approvals.cnt) },
+    counts: { inTransit: Number(transit.cnt), overdueReturnables: Number(returnables.cnt), pendingGatePasses: Number(pendingGate.cnt), pendingApprovals: Number(approvals.cnt), unbilledPasses: Number(unbilledPasses.cnt) },
     topProducts, topCustomers, topSalesmen, daily,
   });
 }));
@@ -154,12 +155,12 @@ router.get('/reports/tax', permit('report.tax'), handle(async (req) => {
 }));
 
 router.get('/reports/expenses', permit('report.cash'), handle(async (req) => {
-  const { from, to } = period(req);
+  const { fromDay, toDay } = period(req);
   const s = scope(req, 'e');
   return q(`SELECT COALESCE(c.name, e.category) category, c.nature, w.code warehouse, COUNT(*) cnt, SUM(e.amount) total FROM expenses e
     LEFT JOIN expense_categories c ON c.id=e.categoryId LEFT JOIN warehouses w ON w.id=e.warehouseId
     WHERE e.status='approved' AND e.docNo IS NOT NULL AND e.date BETWEEN :from AND :to ${s.clause} GROUP BY COALESCE(c.name, e.category), c.nature, w.code ORDER BY total DESC`,
-  { from: from.toISOString().slice(0, 10), to: to.toISOString().slice(0, 10), wids: s.wids });
+  { from: fromDay, to: toDay, wids: s.wids });
 }));
 
 router.get('/reports/gate-register', permit('report.gatepass'), handle(async (req) => {

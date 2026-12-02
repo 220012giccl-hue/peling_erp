@@ -4,6 +4,10 @@ const { auth, roleCheck } = require('../middleware/auth');
 const { Op } = require('sequelize');
 const router = express.Router();
 const socket = require('../socket');
+const audit = require('../services/auditService');
+
+const MAX_FAILED_LOGINS = 5; // same as the sign-in screen
+const LOCK_MINUTES = 15;
 
 function getDistance(lat1, lon1, lat2, lon2) {
   const R = 6371e3; // metres
@@ -20,12 +24,112 @@ function getDistance(lat1, lon1, lat2, lon2) {
   return R * c; // in metres
 }
 
+// The HR employee row of a login user; made (or linked by email) the first time they check in.
+async function ensureEmployee(user) {
+  let employee = await Employee.findOne({ where: { userId: user.id } });
+  if (employee) return employee;
+  const email = user.email || `${user.id}@staff.local`;
+  employee = await Employee.findOne({ where: { email, userId: null } });
+  if (employee) return employee.update({ userId: user.id });
+  return Employee.create({
+    firstName: user.name?.split(' ')[0] || 'Staff',
+    lastName: user.name?.split(' ').slice(1).join(' ') || 'User',
+    email,
+    userId: user.id,
+    position: user.role?.toUpperCase() || 'STAFF',
+    status: 'active'
+  });
+}
+
+async function shiftFor(employee) {
+  if (employee.workShiftId) return WorkShift.findByPk(employee.workShiftId);
+  return WorkShift.findOne(); // first shift, else 9:00
+}
+
+function lateness(shift, now) {
+  const [sh, sm, ss] = (shift?.startTime || '09:00:00').split(':').map(Number);
+  const start = new Date(now);
+  start.setHours(sh, sm, ss || 0, 0);
+  const lateMinutes = now > start ? Math.floor((now - start) / 60000) : 0;
+  return { lateMinutes, status: lateMinutes > 0 ? 'late' : 'present' };
+}
+
+async function emitActive() {
+  const activeCount = await Attendance.count({ where: { clockOut: null } });
+  const io = socket.getIo();
+  if (io) io.emit('staffEngagementUpdated', { activeStaff: activeCount });
+}
+
+async function finishShift(attendance, now) {
+  let earlyMinutes = 0;
+  const shift = attendance.workShiftId ? await WorkShift.findByPk(attendance.workShiftId) : null;
+  if (shift) {
+    const [eh, em, es] = shift.endTime.split(':').map(Number);
+    const shiftEnd = new Date(now);
+    shiftEnd.setHours(eh, em, es || 0, 0);
+    if (now < shiftEnd) earlyMinutes = Math.floor((shiftEnd - now) / 60000);
+  }
+  await attendance.update({ clockOut: now, earlyMinutes });
+  await emitActive();
+  return attendance;
+}
+
+// Attendance from the public landing page: each person types their own login and password.
+// Nothing stays signed in, so many people can use the same screen one after another.
+router.post('/kiosk', async (req, res) => {
+  try {
+    const action = req.body.action === 'out' ? 'out' : req.body.action === 'in' ? 'in' : null;
+    const login = String(req.body.login || '').trim();
+    const supplied = String(req.body.password || '');
+    if (!action) return res.status(400).json({ message: 'Choose Check In or Check Out' });
+    if (!login || !supplied) return res.status(400).json({ message: 'Username and password are required' });
+
+    const user = await User.findOne({ where: { [Op.or]: [{ email: login }, { phone: login }, { username: login }] } });
+    if (!user || !user.passwordHash) return res.status(401).json({ message: 'Invalid username or password' });
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      return res.status(423).json({ message: 'Account locked after too many wrong passwords. Try later or ask your admin to unlock.' });
+    }
+    if (!(await user.comparePassword(supplied))) {
+      const failed = (user.failedLoginCount || 0) + 1;
+      await user.update(failed >= MAX_FAILED_LOGINS
+        ? { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) }
+        : { failedLoginCount: failed });
+      return res.status(401).json({ message: 'Invalid username or password' });
+    }
+    if (user.isActive === false) return res.status(403).json({ message: 'Your account has been deactivated. Please contact administration.' });
+    if (user.failedLoginCount) await user.update({ failedLoginCount: 0 });
+
+    const employee = await ensureEmployee(user);
+    const open = await Attendance.findOne({ where: { employeeId: employee.id, clockOut: null }, order: [['clockIn', 'DESC']] });
+    const now = new Date();
+
+    if (action === 'in') {
+      if (open) return res.status(409).json({ code: 'ALREADY_IN', name: user.name, clockIn: open.clockIn, message: `${user.name}, you are already checked in. Check out first.` });
+      const shift = await shiftFor(employee);
+      const { lateMinutes, status } = lateness(shift, now);
+      const row = await Attendance.create({ employeeId: employee.id, clockIn: now, status, lateMinutes, workShiftId: shift ? shift.id : null, notes: 'Landing page' });
+      await emitActive();
+      await audit.log({ user: { id: user.id }, ip: req.ip }, { module: 'attendance', action: 'CHECK_IN', recordType: 'attendance', recordId: row.id });
+      return res.status(201).json({ status: 'checked_in', name: user.name, clockIn: row.clockIn, lateMinutes, message: `${user.name}, you are checked in.` });
+    }
+
+    if (!open) return res.status(409).json({ code: 'NOT_IN', name: user.name, message: `${user.name}, you are not checked in. Check in first.` });
+    await finishShift(open, now);
+    await audit.log({ user: { id: user.id }, ip: req.ip }, { module: 'attendance', action: 'CHECK_OUT', recordType: 'attendance', recordId: open.id });
+    const workedMinutes = Math.max(0, Math.round((now - new Date(open.clockIn)) / 60000));
+    res.json({ status: 'checked_out', name: user.name, clockIn: open.clockIn, clockOut: now, workedMinutes, message: `${user.name}, you are checked out.` });
+  } catch (err) {
+    console.error('Kiosk attendance error:', err);
+    res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
 // Clock In
 router.post('/clockin', auth, async (req, res) => {
   try {
     const { latitude, longitude } = req.body;
     
-    // Strict GPS Fence: 100 meters from office/store location
+    // Strict GPS Fence: 100 meters from office location
     const OFFICE_LAT = 31.571398336628878;
     const OFFICE_LNG = 74.41214762086345;
     const MAX_DISTANCE_M = 100;
@@ -39,27 +143,13 @@ router.post('/clockin', auth, async (req, res) => {
       return res.status(400).json({ message: `You are not within the 100-meter office geofence. Distance: ${distance.toFixed(0)}m` });
     }
 
-    let employee = await Employee.findOne({ where: { userId: req.user.id } });
-    
-    if (!employee) {
-      // Fallback: Create a basic employee profile if it's missing for some reason
-      const user = await User.findByPk(req.user.id);
-      employee = await Employee.create({
-        firstName: user.name?.split(' ')[0] || 'Staff',
-        lastName: user.name?.split(' ').slice(1).join(' ') || 'User',
-        email: user.email,
-        userId: user.id,
-        position: user.role?.toUpperCase() || 'STAFF',
-        status: 'active'
-      });
-      console.log(`Auto-created missing employee profile for ${user.email}`);
-    }
+    const employee = await ensureEmployee(await User.findByPk(req.user.id));
 
     // Check if already clocked in today (Strict: No clockOut for this employee)
     const existing = await Attendance.findOne({
-      where: { 
-        employeeId: employee.id, 
-        clockOut: null 
+      where: {
+        employeeId: employee.id,
+        clockOut: null
       }
     });
 
@@ -67,43 +157,9 @@ router.post('/clockin', auth, async (req, res) => {
       return res.status(400).json({ message: 'Already clocked in' });
     }
 
-    // Calculate late minutes
-    let lateMinutes = 0;
-    let status = 'present';
     const now = new Date();
-    
-    // Find employee's shift
-    let shift = null;
-    if (employee.workShiftId) {
-      shift = await WorkShift.findByPk(employee.workShiftId);
-    } else {
-      shift = await WorkShift.findOne(); // Fallback to first shift
-    }
-    
-    if (shift) {
-      const [sh, sm, ss] = shift.startTime.split(':').map(Number);
-      const shiftStartTimeToday = new Date();
-      shiftStartTimeToday.setHours(sh, sm, ss || 0, 0);
-      
-      if (now > shiftStartTimeToday) {
-        const diffMs = now - shiftStartTimeToday;
-        lateMinutes = Math.floor(diffMs / (1000 * 60));
-        if (lateMinutes > 0) {
-          status = 'late';
-        }
-      }
-    } else {
-      // Default to 9:00 AM start
-      const shiftStartTimeToday = new Date();
-      shiftStartTimeToday.setHours(9, 0, 0, 0);
-      if (now > shiftStartTimeToday) {
-        const diffMs = now - shiftStartTimeToday;
-        lateMinutes = Math.floor(diffMs / (1000 * 60));
-        if (lateMinutes > 0) {
-          status = 'late';
-        }
-      }
-    }
+    const shift = await shiftFor(employee);
+    const { lateMinutes, status } = lateness(shift, now);
 
     const attendance = await Attendance.create({
       employeeId: employee.id,
@@ -115,10 +171,7 @@ router.post('/clockin', auth, async (req, res) => {
       workShiftId: shift ? shift.id : null
     });
 
-    // Emit real‑time staff engagement update
-    const activeCount = await Attendance.count({ where: { clockOut: null } });
-    const io = socket.getIo();
-    if (io) io.emit('staffEngagementUpdated', { activeStaff: activeCount });
+    await emitActive();
 
     res.status(201).json(attendance);
   } catch (err) {
@@ -129,18 +182,7 @@ router.post('/clockin', auth, async (req, res) => {
 // Clock Out
 router.post('/clockout', auth, async (req, res) => {
   try {
-    let employee = await Employee.findOne({ where: { userId: req.user.id } });
-    if (!employee) {
-      const user = await User.findByPk(req.user.id);
-      employee = await Employee.create({
-        firstName: user.name?.split(' ')[0] || 'Staff',
-        lastName: user.name?.split(' ').slice(1).join(' ') || 'User',
-        email: user.email,
-        userId: user.id,
-        position: user.role?.toUpperCase() || 'STAFF',
-        status: 'active'
-      });
-    }
+    const employee = await ensureEmployee(await User.findByPk(req.user.id));
 
     const attendance = await Attendance.findOne({
       where: { employeeId: employee.id, clockOut: null },
@@ -148,28 +190,7 @@ router.post('/clockout', auth, async (req, res) => {
     });
     if (!attendance) return res.status(404).json({ message: 'No active clock-in found' });
 
-    const now = new Date();
-    let earlyMinutes = 0;
-
-    let shift = null;
-    if (attendance.workShiftId) {
-      shift = await WorkShift.findByPk(attendance.workShiftId);
-    }
-    if (shift) {
-      const [eh, em, es] = shift.endTime.split(':').map(Number);
-      const shiftEnd = new Date();
-      shiftEnd.setHours(eh, em, es || 0, 0);
-      if (now < shiftEnd) {
-        earlyMinutes = Math.floor((shiftEnd - now) / (1000 * 60));
-      }
-    }
-
-    await attendance.update({ clockOut: now, earlyMinutes });
-
-    // Emit real‑time staff engagement update after clock‑out
-    const activeCount = await Attendance.count({ where: { clockOut: null } });
-    const io = socket.getIo();
-    if (io) io.emit('staffEngagementUpdated', { activeStaff: activeCount });
+    await finishShift(attendance, new Date());
 
     res.json(attendance);
   } catch (err) {

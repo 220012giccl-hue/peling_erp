@@ -4,13 +4,14 @@ import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg } from '../../components/ui';
 import { Table, Tabs, useLoad, money, dateFmt, dateTimeFmt, Status, NeedWarehouse } from '../../components/erp/common';
+import SupplierPayments from '../../components/erp/SupplierPayments';
 
 const Cash = () => {
   const { can, warehouseId } = useAuth();
-  const [tab, setTab] = useState('accounts');
+  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('tab') || 'accounts'));
   const [from, setFrom] = useState(new Date().toISOString().slice(0, 10));
   const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
-  const accounts = useLoad(() => erp.get('/cash/accounts').then(r => r.data));
+  const accounts = useLoad(() => (can('cash.view') ? erp.get('/cash/accounts').then(r => r.data) : Promise.resolve([])));
   const book = useLoad(() => (tab === 'book' ? erp.get('/cash/book', { from, to }).then(r => r.data) : Promise.resolve(null)), [tab, from, to]);
   const expenses = useLoad(() => (tab === 'expenses' ? erp.get('/cash/expenses').then(r => r.data) : Promise.resolve([])), [tab]);
   const cats = useLoad(() => erp.get('/cash/expense-categories').then(r => r.data));
@@ -26,7 +27,8 @@ const Cash = () => {
         {tab === 'expenses' && can('expense.create') && <Button onClick={() => setForm({ kind: 'expense', categoryId: '', amount: '', description: '', cashAccountId: '' })}>Add expense</Button>}
         {tab === 'accounts' && can('bank.manage') && <Button onClick={() => setForm({ kind: 'account', name: '', type: 'bank', bankName: '', accountNo: '', openingBalance: '' })}>Add bank account</Button>}
       </NeedWarehouse>}>
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'accounts', label: 'Accounts' }, { key: 'book', label: 'Cash book', show: can('cashbook.view') }, { key: 'expenses', label: 'Expenses' }, { key: 'sessions', label: 'Counter / day close', show: can('session.close') || can('report.cash') }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: 'accounts', label: 'Accounts' }, { key: 'book', label: 'Cash book', show: can('cashbook.view') }, { key: 'expenses', label: 'Expenses' }, { key: 'sessions', label: 'Counter / day close', show: can('session.close') || can('report.cash') }, { key: 'supplierPayments', label: 'Supplier payments', show: can('spay.create') }]} />
+      {tab === 'supplierPayments' && can('spay.create') && <SupplierPayments />}
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
 
       {tab === 'accounts' && <Table rows={accounts.data || []} columns={[

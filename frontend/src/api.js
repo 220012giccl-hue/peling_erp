@@ -72,7 +72,9 @@ API.interceptors.response.use(
       const onLogin = window.location.pathname === '/login';
       // Only a logged-in session that was ended sends the user back to login. A 401 on the
       // login page itself (or on a request that carried no token) must never reload the page.
-      if (hadToken && !onLogin && !url.includes('/auth/login') && !url.includes('/auth/change-password')) {
+      // Landing-page attendance and forgot password check a password of their own: a wrong one never ends the session.
+      const ownPassword = ['/auth/login', '/auth/change-password', '/auth/forgot-password', '/auth/reset-password', '/attendance/kiosk'].some(u => url.includes(u));
+      if (hadToken && !onLogin && !ownPassword) {
         localStorage.removeItem('token');
         localStorage.removeItem('user');
         localStorage.removeItem('erp_warehouse');
@@ -93,6 +95,7 @@ export const authAPI = {
   getMe: () => API.get('/auth/me'),
   getPermissions: (warehouse) => API.get('/auth/me/permissions', { params: warehouse ? { warehouse } : {} }),
   changePassword: (data) => API.post('/auth/change-password', data),
+  skipPasswordChange: () => API.post('/auth/skip-password-change'),
   logout: () => API.post('/auth/logout').catch(() => null),
 };
 

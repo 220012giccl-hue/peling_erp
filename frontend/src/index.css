@@ -58,6 +58,13 @@ table th { color: var(--text-muted); }
 /* ---------- layout: sidebar + main ---------- */
 .erp-main { margin-left: 292px; width: calc(100% - 292px); min-width: 0; }
 .erp-main.rtl { margin-left: 0; margin-right: 292px; }
+.erp-main { transition: margin .2s ease, width .2s ease; }
+/* Keep the last rows clear of the floating Tour button (the bell sits in the sidebar on a desktop). */
+.erp-page { padding-bottom: 72px; }
+@media (min-width: 1025px) {
+  body.erp-mini .erp-main { margin-left: 112px; width: calc(100% - 112px); }
+  body.erp-mini .erp-main.rtl { margin-left: 0; margin-right: 112px; }
+}
 .erp-topbar { display: none; }
 .erp-sidebar { transition: transform 0.25s ease; }
 .erp-sidebar-overlay { display: none; }
@@ -113,6 +120,10 @@ table th { color: var(--text-muted); }
 .erp-tour-fab { position: fixed; right: 20px; bottom: 20px; z-index: 90; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px;
   border: 1px solid var(--border-main); background: var(--bg-surface); color: var(--text-main); font-weight: 800; font-size: 13px; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,0.12); font-family: 'Outfit', sans-serif; }
 .erp-tour-fab:hover { color: var(--theme-primary); border-color: var(--theme-primary); }
+.erp-tour-fab.in-side { position: static; box-shadow: none; border: none; background: var(--bg-body); border-radius: 12px; padding: 10px 14px; width: 100%; justify-content: flex-start; font-size: 14px; }
+#erp-tour-slot.mini .erp-tour-fab.in-side { width: 44px; height: 40px; padding: 0; justify-content: center; }
+#erp-tour-slot.mini .erp-tour-fab-text { display: none; }
+#erp-tour-slot:empty { display: none !important; }
 .erp-tour { position: fixed; inset: 0; z-index: 1200; font-family: 'Outfit', sans-serif; }
 .erp-tour-block { position: absolute; inset: 0; }
 .erp-tour-dim { position: absolute; inset: 0; background: rgba(15,23,42,0.55); }

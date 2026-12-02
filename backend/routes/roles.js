@@ -55,7 +55,7 @@ router.get('/catalog', permit.any(['role.manage', 'user.access.edit', 'user.view
 
 router.get('/', permit.any(['role.manage', 'user.access.edit', 'user.view']), async (req, res) => {
   try {
-    const roles = await Role.findAll({ order: [['rank', 'DESC'], ['name', 'ASC']] });
+    const roles = (await Role.findAll({ order: [['rank', 'DESC'], ['name', 'ASC']] })).filter(r => req.user.isOwner || r.code !== 'owner');
     const counts = await UserWarehouseRole.findAll({
       attributes: ['roleId', [sequelize.fn('COUNT', sequelize.fn('DISTINCT', sequelize.col('userId'))), 'n']],
       group: ['roleId'], raw: true,
@@ -70,7 +70,7 @@ router.get('/', permit.any(['role.manage', 'user.access.edit', 'user.view']), as
 router.get('/:id', permit.any(['role.manage', 'user.access.edit']), async (req, res) => {
   try {
     const role = await roleWithDetails(req.params.id);
-    if (!role) return res.status(404).json({ message: 'Role not found' });
+    if (!role || (role.code === 'owner' && !req.user.isOwner)) return res.status(404).json({ message: 'Role not found' });
     res.json(role);
   } catch (err) {
     res.status(500).json({ message: err.message });

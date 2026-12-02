@@ -8,21 +8,21 @@ const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
 const permit = require('../middleware/permit');
 const { handle, protect, fail } = require('../utils/http');
+const dates = require('../utils/dates');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
 
-const q = (sql, replacements) => sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
+const q = (sql, replacements) => sequelize.query(sql, { replacements: dates.utcParams(replacements), type: QueryTypes.SELECT });
 
 function scope(req, alias, field = 'warehouseId') {
   const ids = req.scope.warehouseId ? [req.scope.warehouseId] : req.scope.warehouseIds;
   return ids ? { clause: ` AND ${alias}.${field} IN (:wids)`, wids: ids } : { clause: '', wids: null };
 }
 function period(req) {
-  const now = new Date();
-  const from = req.query.from ? new Date(req.query.from) : new Date(now.getFullYear(), now.getMonth(), 1);
-  const to = req.query.to ? new Date(`${req.query.to}T23:59:59`) : now;
-  return { from, to, fromDay: from.toISOString().slice(0, 10), toDay: to.toISOString().slice(0, 10) };
+  const fromDay = req.query.from || dates.monthStart();
+  const toDay = req.query.to || dates.today();
+  return { from: dates.dayStart(fromDay), to: dates.dayEnd(toDay), fromDay, toDay };
 }
 
 const SALES_GROUP = {
@@ -169,7 +169,7 @@ const REPORTS = {
     return q(`SELECT g.docNo, g.issuedAt, g.expectedReturnDate, DATEDIFF(NOW(), g.expectedReturnDate) daysOverdue, w.code warehouse, g.partyName, g.remarks,
         SUM(gi.qtyPcs) outPcs, SUM(gi.returnedQtyPcs) backPcs, SUM(gi.qtyPcs - gi.returnedQtyPcs) stillOutPcs
       FROM gate_passes g JOIN gate_pass_items gi ON gi.gatePassId = g.id JOIN warehouses w ON w.id = g.warehouseId
-      WHERE g.type='returnable_out' AND g.status='verified' AND g.expectedReturnDate < CURDATE() ${s.clause}
+      WHERE g.type='returnable_out' AND g.status='verified' AND g.expectedReturnDate < ${dates.sqlToday} ${s.clause}
       GROUP BY g.id, g.docNo, g.issuedAt, g.expectedReturnDate, w.code, g.partyName, g.remarks ORDER BY g.expectedReturnDate`, { wids: s.wids });
   } },
   'rejected-gate-passes': { right: 'report.gatepass', run: async (req) => {
@@ -187,7 +187,7 @@ const REPORTS = {
   'credit-limit-breaches': { right: 'report.party', run: async (req) => {
     const s = scope(req, 'l');
     return q(`SELECT c.code, c.name, c.phone, c.creditLimit, c.creditDays, COALESCE(SUM(l.debit - l.credit), 0) balance, COALESCE(SUM(l.debit - l.credit), 0) - c.creditLimit overBy,
-        (SELECT COUNT(*) FROM invoices i WHERE i.customerId = c.id AND i.status='posted' AND i.dueAmount > 0 AND i.dueDate < CURDATE()) overdueInvoices
+        (SELECT COUNT(*) FROM invoices i WHERE i.customerId = c.id AND i.status='posted' AND i.dueAmount > 0 AND i.dueDate < ${dates.sqlToday}) overdueInvoices
       FROM customers c LEFT JOIN party_ledger l ON l.partyType='customer' AND l.partyId = c.id ${s.clause.replace(' AND ', ' AND ')}
       WHERE c.isWalkIn = 0 GROUP BY c.id, c.code, c.name, c.phone, c.creditLimit, c.creditDays
       HAVING (c.creditLimit > 0 AND balance > c.creditLimit) OR overdueInvoices > 0 ORDER BY overBy DESC`, { wids: s.wids });
@@ -204,7 +204,7 @@ const REPORTS = {
     const { from, to } = period(req); const s = scope(req, 'a');
     return q(`SELECT a.createdAt, u.name user, w.code warehouse, a.module, a.action, a.recordType, a.recordId, a.ip
       FROM audit_logs a LEFT JOIN users u ON u.id = a.userId LEFT JOIN warehouses w ON w.id = a.warehouseId
-      WHERE a.createdAt BETWEEN :from AND :to ${s.clause.replace('AND a.warehouseId IN (:wids)', 'AND (a.warehouseId IN (:wids) OR a.warehouseId IS NULL)')} ORDER BY a.createdAt DESC LIMIT 2000`, { from, to, wids: s.wids });
+      WHERE a.createdAt BETWEEN :from AND :to ${req.user.isOwner ? '' : 'AND (u.id IS NULL OR u.isOwner = 0)'} ${s.clause.replace('AND a.warehouseId IN (:wids)', 'AND (a.warehouseId IN (:wids) OR a.warehouseId IS NULL)')} ORDER BY a.createdAt DESC LIMIT 2000`, { from, to, wids: s.wids });
   } },
   'price-history': { right: 'price.view', run: async (req) => {
     const { from, to } = period(req); const s = scope(req, 'vp');

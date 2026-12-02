@@ -32,6 +32,12 @@ async function assertHeadValid(headUserId, warehouseId) {
   if (!has && !user.allWarehouses) throw fail(400, 'Give the head a role in this warehouse first (e.g. Warehouse Manager)');
 }
 
+// The owner account is not shown to anyone else, even when set as a warehouse head.
+function hideOwnerHead(req, w) {
+  if (w.Head?.isOwner && !req.user.isOwner) return { ...w, Head: null, headUserId: null };
+  return w;
+}
+
 router.get('/', async (req, res) => {
   try {
     const accessible = await permissionService.accessibleWarehouseIds(req.user);
@@ -39,10 +45,10 @@ router.get('/', async (req, res) => {
     if (accessible !== null) where.id = accessible;
     if (req.query.active === '1') where.isActive = true;
     const rows = await Warehouse.findAll({
-      where, include: [{ model: User, as: 'Head', attributes: ['id', 'name', 'email', 'phone'] }],
+      where, include: [{ model: User, as: 'Head', attributes: ['id', 'name', 'email', 'phone', 'isOwner'] }],
       order: [['isHeadOffice', 'DESC'], ['name', 'ASC']],
     });
-    res.json(rows);
+    res.json(rows.map(w => hideOwnerHead(req, w.toJSON())));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
@@ -65,14 +71,14 @@ router.get('/:id', async (req, res) => {
       return res.status(403).json({ message: 'You do not have permission for this action' });
     }
     const w = await Warehouse.findByPk(req.params.id, {
-      include: [{ model: User, as: 'Head', attributes: ['id', 'name', 'email', 'phone'] }, { model: DocSequence }],
+      include: [{ model: User, as: 'Head', attributes: ['id', 'name', 'email', 'phone', 'isOwner'] }, { model: DocSequence }],
     });
     if (!w) return res.status(404).json({ message: 'Warehouse not found' });
     const staff = await UserWarehouseRole.findAll({
       where: { warehouseId: w.id },
-      include: [{ model: User, attributes: ['id', 'name', 'email', 'phone', 'isActive'] }, { model: Role, attributes: ['id', 'code', 'name', 'rank'] }],
+      include: [{ model: User, attributes: ['id', 'name', 'email', 'phone', 'isActive', 'isOwner'] }, { model: Role, attributes: ['id', 'code', 'name', 'rank'] }],
     });
-    res.json({ ...w.toJSON(), staff });
+    res.json({ ...hideOwnerHead(req, w.toJSON()), staff: staff.filter(s => req.user.isOwner || !s.User?.isOwner) });
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

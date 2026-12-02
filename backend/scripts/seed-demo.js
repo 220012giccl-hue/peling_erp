@@ -24,7 +24,7 @@ const WAREHOUSES = [
   { code: 'FSD', name: 'Faisalabad Branch', city: 'Faisalabad', type: 'both' },
 ];
 const USERS = [
-  ['Admin User', 'admin@erp.local', '03001000001', 'admin', null, true],
+  ['Admin User', 'admin@erp.local', '03001000001', 'admin', 'HO', false],
   ['Audit Officer', 'auditor@erp.local', '03001000002', 'auditor', null, true],
   ['Usman Ali (HO Head)', 'usman.head@erp.local', '03001000011', 'wh_manager', 'HO'],
   ['Bilal Ahmed (Purchase)', 'bilal.purchase@erp.local', '03001000012', 'purchase_officer', 'HO'],
@@ -110,7 +110,10 @@ async function main() {
     await m.Product.destroy({ where: { isSample: true } });
   }
   const ownerT = await login(owner.email, PASS.owner);
-  must(await api().put('/api/business/profile').set(H(ownerT, 'all')).send({ name: 'Al-Madina Paneling & Hardware', phone: '042-35000000', address: 'Main Ferozepur Road, Lahore', ntn: '1234567-8', strn: '32-77-8888-999-01' }), 'profile');
+  must(await api().put('/api/business/profile').set(H(ownerT, 'all')).send({ name: 'Ghousia Interior', phone: '0323-4040070', address: 'Shop No. 12, Takbeer Tower, Cooper Road, Beadon Road, Lahore', ntn: '1234567-8', strn: '32-77-8888-999-01' }), 'profile');
+
+  // Demo uses the Ghousia Interior logo and public page (backend/brand/ghousia)
+  await require('../services/brandSeed').apply('ghousia', { force: true });
 
   // Warehouses
   const wh = {};
@@ -228,11 +231,11 @@ async function main() {
   const salesman = T('faisal.sales@erp.local');
   const w1 = must(await api().post('/api/selling/invoices').set(H(hoHead, wh.HO)).send({ saleType: 'wholesale', customerId: cust['Ali Traders'], items: [{ variantId: walnut10.id, unitId: walnut10.box, qty: 10 }, { variantId: ceiling.id, unitId: ceiling.box, qty: 5 }] }), 'ws1');
   const w1full = must(await api().get(`/api/selling/invoices/${w1.id}`).set(H(hoHead, wh.HO)), 'ws1');
-  const gp1 = must(await api().post(`/api/selling/invoices/${w1.id}/dispatch`).set(H(store, wh.HO)).send({ items: [{ invoiceItemId: w1full.Items.find(i => i.variantId === walnut10.id).id, qty: 10 }], vehicleNo: 'LEC-4521', driverName: 'Shafiq' }), 'dispatch ws1');
+  const gp1 = w1full.gatePasses[0]; // every invoice gets its gate pass when it is saved
   must(await api().post(`/api/gate-passes/${gp1.id}/verify`).set(H(hoGate, wh.HO)).send({}), 'verify ws1');
   must(await api().post('/api/selling/receipts').set(H(accounts, wh.HO)).send({ customerId: cust['Ali Traders'], amount: 50000, method: 'cash', allocations: [{ invoiceId: w1.id, amount: 50000 }] }), 'receipt ali');
   const w2 = must(await api().post('/api/selling/invoices').set(H(salesman, wh.LHR)).send({ saleType: 'wholesale', customerId: cust['Madina Decor'], items: [{ variantId: walnut10.id, unitId: walnut10.box, qty: 5 }, { variantId: lAngle.id, unitId: lAngle.box, qty: 2 }], payments: [{ method: 'cash', amount: 20000 }], extraCharges: 1500, extraChargeReason: 'Delivery' }), 'ws2');
-  must(await api().post(`/api/selling/invoices/${w2.id}/dispatch`).set(H(lhrHead, wh.LHR)).send({ vehicleNo: 'LED-9090', driverName: 'Rafiq' }), 'dispatch ws2'); // left at the gate for the demo
+  // ws2's gate pass (made with the invoice) is left at the gate for the demo
   must(await api().post('/api/selling/invoices').set(H(hoHead, wh.HO)).send({ saleType: 'wholesale', customerId: cust['City Hardware Store'], items: [{ variantId: screw15.id, unitId: screw15.box, qty: 20 }, { variantId: silicone.id, unitId: silicone.box, qty: 3 }] }), 'ws3');
   // Quotation → order at FSD
   const qt = must(await api().post('/api/selling/quotations').set(H(fsdHead, wh.FSD)).send({ customerId: cust['Hassan Building Material'], items: [{ variantId: ceiling.id, unitId: ceiling.box, qty: 6 }, { variantId: fluted.id, unitId: fluted.box, qty: 2 }] }), 'quote');

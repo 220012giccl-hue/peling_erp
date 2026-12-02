@@ -13,6 +13,14 @@ async function defaultAccount(warehouseId, transaction) {
   return acc;
 }
 
+// Cash goes to the cash account; bank, card, cheque and online go to the branch's bank account.
+async function accountFor(warehouseId, method, transaction) {
+  if (!method || method === 'cash') return defaultAccount(warehouseId, transaction);
+  let acc = await CashAccount.findOne({ where: { warehouseId, type: 'bank', isActive: true }, order: [['isDefault', 'DESC'], ['createdAt', 'ASC']], transaction });
+  if (!acc) acc = await CashAccount.create({ warehouseId, name: 'Bank account', type: 'bank', isDefault: true }, { transaction });
+  return acc;
+}
+
 // Picks the given account (must belong to the warehouse) or the default cash account.
 async function resolveAccount(warehouseId, cashAccountId, transaction) {
   if (!cashAccountId) return defaultAccount(warehouseId, transaction);
@@ -37,4 +45,4 @@ async function accountBalance(account, transaction) {
   return fromP(toP(account.openingBalance) + inP - outP);
 }
 
-module.exports = { defaultAccount, resolveAccount, post, accountBalance };
+module.exports = { defaultAccount, accountFor, resolveAccount, post, accountBalance };

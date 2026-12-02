@@ -51,6 +51,7 @@ const Customer = sequelize.define('Customer', {
   homeWarehouseId: { type: DataTypes.UUID, allowNull: true },
   salesmanUserId: { type: DataTypes.UUID, allowNull: true },
   isWalkIn: { type: DataTypes.BOOLEAN, defaultValue: false },
+  isDailyBilling: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
   isActive: { type: DataTypes.BOOLEAN, defaultValue: true },
 }, {
   tableName: 'customers',

@@ -7,7 +7,7 @@ import { Button, Field, Modal, Notice, inputStyle, errMsg } from '../ui';
 
 const empty = { name: '', phone: '', shopName: '', city: '', creditLimit: '', creditDays: '' };
 
-const NewCustomerModal = ({ open, defaultName = '', saleType = 'wholesale', onClose, onCreated }) => {
+const NewCustomerModal = ({ open, defaultName = '', saleType = 'wholesale', title = 'New customer', extra = {}, onClose, onCreated }) => {
   const { can } = useAuth();
   const [form, setForm] = useState(empty);
   const [error, setError] = useState('');
@@ -26,7 +26,7 @@ const NewCustomerModal = ({ open, defaultName = '', saleType = 'wholesale', onCl
     try {
       const { creditLimit, creditDays, ...fields } = form;
       const r = await erp.post('/parties/customers', {
-        ...fields, name: form.name.trim(), customerType: saleType, priceType: saleType,
+        ...fields, ...extra, name: form.name.trim(), customerType: saleType, priceType: saleType,
         ...(can('customer.creditLimit.edit') ? { creditLimit: Number(creditLimit || 0), creditDays: Number(creditDays || 0) } : {}),
       });
       onCreated({ ...r.data, balance: 0 });
@@ -34,7 +34,7 @@ const NewCustomerModal = ({ open, defaultName = '', saleType = 'wholesale', onCl
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="New customer" width={520}>
+    <Modal open={open} onClose={onClose} title={title} width={520}>
       <form onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {error && <Notice type="error">{error}</Notice>}
         <Field label="Name"><input required autoFocus style={inputStyle} value={form.name} onChange={set('name')} /></Field>

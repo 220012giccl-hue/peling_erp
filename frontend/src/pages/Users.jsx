@@ -168,8 +168,8 @@ const Users = () => {
       {activeTab === 'System Settings' && (
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 24 }}>
           {[
-            { section: 'Store Identity', fields: [
-              { label: 'STORE NAME', key: 'storeName', placeholder: 'GlobalAI ERP Store' },
+            { section: 'Business Identity', fields: [
+              { label: 'BUSINESS NAME', key: 'storeName', placeholder: 'Business name' },
               { label: 'CURRENCY CODE', key: 'currency', placeholder: 'USD' },
               { label: 'TAX RATE (%)', key: 'taxRate', placeholder: '8', type: 'number' },
             ]},

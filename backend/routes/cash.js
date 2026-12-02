@@ -12,6 +12,7 @@ const permissionService = require('../services/permissionService');
 const auditService = require('../services/auditService');
 const { handle, tx, fail, scopeWhere, writeWarehouse, page } = require('../utils/http');
 const { toP, fromP } = require('../utils/money');
+const dates = require('../utils/dates');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
@@ -41,8 +42,8 @@ router.put('/accounts/:id', permit('bank.manage'), handle(async (req) => {
 router.get('/book', permit('cashbook.view'), handle(async (req) => {
   const where = scopeWhere(req);
   if (req.query.cashAccountId) where.cashAccountId = req.query.cashAccountId;
-  const from = req.query.from ? new Date(req.query.from) : null;
-  const to = req.query.to ? new Date(`${req.query.to}T23:59:59`) : null;
+  const from = req.query.from ? dates.dayStart(req.query.from) : null;
+  const to = req.query.to ? dates.dayEnd(req.query.to) : null;
   if (from || to) where.entryDate = { ...(from ? { [Op.gte]: from } : {}), ...(to ? { [Op.lte]: to } : {}) };
   const rows = await CashBook.findAll({ where, include: [{ model: CashAccount, attributes: ['name', 'type'] }, { model: User, attributes: ['name'] }], order: [['entryDate', 'ASC']], ...page(req, 2000) });
   const inP = rows.filter(r => r.direction === 'in').reduce((s, r) => s + toP(r.amount), 0);

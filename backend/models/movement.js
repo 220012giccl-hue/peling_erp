@@ -26,7 +26,7 @@ const StockTransferItem = define('StockTransferItem', 'stock_transfer_items', {
 }, { timestamps: false });
 
 const GATE_TYPES = ['sale', 'transfer_out', 'purchase_return', 'returnable_out', 'other_out',
-  'purchase_receipt', 'transfer_in', 'sale_return', 'returnable_back'];
+  'purchase_receipt', 'transfer_in', 'sale_return', 'returnable_back', 'shop_delivery'];
 
 const GatePass = define('GatePass', 'gate_passes', {
   docNo: T.str(30, false),
@@ -45,7 +45,12 @@ const GatePass = define('GatePass', 'gate_passes', {
   verifiedBy: T.fk(true), verifiedAt: T.date(),
   rejectReason: T.str(255), remarks: T.text(),
   createdBy: T.fk(true),
-}, { indexes: docIndexes([{ fields: ['refType', 'refId'] }, { fields: ['warehouseId', 'status'] }]) });
+  // Shopkeeper delivery pass only: priced, billed later on one invoice.
+  saleType: { type: DataTypes.ENUM('retail', 'wholesale'), allowNull: true },
+  totalAmount: T.money(), revision: T.int(),
+  billedInvoiceId: T.fk(true), billedAt: T.date(),
+  cancelReason: T.str(255), cancelledBy: T.fk(true), cancelledAt: T.date(),
+}, { indexes: docIndexes([{ fields: ['refType', 'refId'] }, { fields: ['warehouseId', 'status'] }, { fields: ['partyId', 'billedInvoiceId'] }]) });
 
 const GatePassItem = define('GatePassItem', 'gate_pass_items', {
   gatePassId: T.fk(),
@@ -55,6 +60,14 @@ const GatePassItem = define('GatePassItem', 'gate_pass_items', {
   qty: T.qty(), qtyPcs: T.qty(),
   refItemId: T.fk(true),
   returnedQtyPcs: T.qty(),
+  rate: T.money(), taxPercent: T.pct(), lineTotal: T.money(), unitCost: T.cost(),
 }, { timestamps: false });
 
-module.exports = { StockTransfer, StockTransferItem, GatePass, GatePassItem, GATE_TYPES };
+// Every change to a shopkeeper pass: created, edited, returned, cancelled, billed, bill_cancelled.
+const GatePassEdit = define('GatePassEdit', 'gate_pass_edits', {
+  gatePassId: T.fk(), warehouseId: T.fk(), docNo: T.str(30, false), partyName: T.str(150),
+  seq: T.int(), action: T.str(20, false), userId: T.fk(true), reason: T.str(255),
+  changes: T.json('changes'), totalBefore: T.money(), totalAfter: T.money(),
+}, { updatedAt: false, indexes: [{ fields: ['warehouseId', 'createdAt'] }, { fields: ['gatePassId'] }] });
+
+module.exports = { StockTransfer, StockTransferItem, GatePass, GatePassItem, GatePassEdit, GATE_TYPES };

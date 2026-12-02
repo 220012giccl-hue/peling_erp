@@ -52,7 +52,9 @@ async function setUnits(variant, baseUnit, units, transaction) {
 
 // Sets a price from now on: closes the current row and adds a new one (history kept).
 async function setPrice({ variantId, unitId, priceType, warehouseId = null, price, userId }, transaction) {
-  const now = new Date();
+  // Whole seconds: the DATETIME column rounds .5 s up, which would put the new price in the future
+  // and leave no current price for up to a second after a change.
+  const now = new Date(Math.floor(Date.now() / 1000) * 1000);
   const current = await VariantPrice.findOne({ where: { variantId, unitId, priceType, warehouseId, effectiveTo: null }, transaction });
   if (current && toP(current.price) === toP(price)) return current;
   if (current) await current.update({ effectiveTo: now }, { transaction });
@@ -72,6 +74,15 @@ async function setPrices(variant, prices, userId, transaction) {
   }
 }
 
+// A code or barcode may belong to one size only: say which item already has it.
+async function assertFree(field, value, ownId, label, hint, transaction) {
+  const other = await ProductVariant.findOne({ where: { [field]: value, ...(ownId ? { id: { [Op.ne]: ownId } } : {}) }, include: [{ model: Product, attributes: ['name'] }], transaction });
+  if (other) {
+    const who = `${other.Product?.name || 'another item'}${other.sizeLabel ? ` (${other.sizeLabel})` : ''}`;
+    throw fail(`${label} "${value}" is already used by ${who}. ${hint}.`);
+  }
+}
+
 async function upsertVariant(product, baseUnit, v, userId, transaction) {
   const values = {
     sizeLabel: sizeLabel(v), lengthValue: v.lengthValue || null, lengthUnit: v.lengthValue ? (v.lengthUnit || 'ft') : null,
@@ -80,11 +91,13 @@ async function upsertVariant(product, baseUnit, v, userId, transaction) {
     minStock: v.minStock || 0, reorderQty: v.reorderQty || 0, isActive: v.isActive !== false,
   };
   let variant = v.id ? await ProductVariant.findOne({ where: { id: v.id, productId: product.id }, transaction }) : null;
+  const newSku = v.sku || (variant ? variant.sku : `${product.code}-${values.sizeLabel.replace(/[^A-Za-z0-9.]+/g, '').slice(0, 16) || 'STD'}`);
+  await assertFree('sku', newSku, variant?.id, 'Item code (SKU)', 'Type a different code in the "SKU" column', transaction);
+  if (values.barcode) await assertFree('barcode', values.barcode, variant?.id, 'Barcode', 'Enter a different barcode', transaction);
   if (variant) {
     await variant.update({ ...values, sku: v.sku || variant.sku }, { transaction });
   } else {
-    const sku = v.sku || `${product.code}-${values.sizeLabel.replace(/[^A-Za-z0-9.]+/g, '').slice(0, 16) || 'STD'}`;
-    variant = await ProductVariant.create({ ...values, productId: product.id, sku }, { transaction });
+    variant = await ProductVariant.create({ ...values, productId: product.id, sku: newSku }, { transaction });
   }
   await setUnits(variant, baseUnit, v.units || [], transaction);
   await setPrices(variant, v.prices || [], userId, transaction);
@@ -108,7 +121,7 @@ async function createProduct(data, userId, transaction) {
   if (!Array.isArray(data.variants) || !data.variants.length) throw fail('Add at least one size');
   const baseUnit = await resolveRefs(data, transaction);
   const code = productCode(data.code || data.name);
-  if (await Product.findOne({ where: { [Op.or]: [{ code }, { sku: code }] }, transaction })) throw fail(`Item code ${code} already exists`);
+  if (await Product.findOne({ where: { [Op.or]: [{ code }, { sku: code }] }, transaction })) throw fail(`An item with the code ${code} already exists. Use a different item name, or edit the existing item.`);
   const fields = Object.fromEntries(PRODUCT_FIELDS.filter(f => data[f] !== undefined).map(f => [f, data[f] === '' ? null : data[f]]));
   const product = await Product.create({ ...fields, code, sku: code, baseUnitId: baseUnit.id, isSample: !!data.isSample, price: 0 }, { transaction });
   for (const v of data.variants) await upsertVariant(product, baseUnit, v, userId, transaction);

@@ -6,8 +6,9 @@ import { AlertTriangle, Truck, ClipboardCheck, DoorOpen } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
+import { useGateCheck } from '../../utils/gateCheck';
 import { Page, Notice, inputStyle, card } from '../../components/ui';
-import { Table, useLoad, money, qtyFmt } from '../../components/erp/common';
+import { Table, useLoad, money, qtyFmt, localDay } from '../../components/erp/common';
 
 const Tile = ({ label, value, sub }) => (
   <div style={{ ...card, padding: 18 }}>
@@ -25,9 +26,9 @@ const Alert = ({ icon, label, count, to }) => (
 
 const ErpDashboard = () => {
   const { can, warehouseId } = useAuth();
-  const month = new Date();
-  const [from, setFrom] = useState(new Date(month.getFullYear(), month.getMonth(), 1).toISOString().slice(0, 10));
-  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+  const gateCheck = useGateCheck();
+  const [from, setFrom] = useState(`${localDay().slice(0, 8)}01`);
+  const [to, setTo] = useState(localDay());
   const d = useLoad(() => erp.get('/analytics/dashboard', { from, to }).then(r => r.data), [from, to]);
   const t = d.data?.total || {};
   const all = warehouseId === 'all';
@@ -57,9 +58,10 @@ const ErpDashboard = () => {
 
           <div data-tour="dash-alerts" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
             <Alert icon={<ClipboardCheck size={18} />} label="Waiting approvals" count={d.data.counts.pendingApprovals} to="/approvals" />
-            <Alert icon={<DoorOpen size={18} />} label="Passes at the gate" count={d.data.counts.pendingGatePasses} to="/gate" />
+            {gateCheck && <Alert icon={<DoorOpen size={18} />} label="Passes at the gate" count={d.data.counts.pendingGatePasses} to="/gate" />}
+            <Alert icon={<ClipboardCheck size={18} />} label="Unbilled gate passes" count={d.data.counts.unbilledPasses} to="/delivery-passes" />
             <Alert icon={<Truck size={18} />} label="Transfers on the road" count={d.data.counts.inTransit} to="/transfers" />
-            <Alert icon={<AlertTriangle size={18} />} label="Overdue returnables" count={d.data.counts.overdueReturnables} to="/gate" />
+            {gateCheck && <Alert icon={<AlertTriangle size={18} />} label="Overdue returnables" count={d.data.counts.overdueReturnables} to="/gate" />}
           </div>
 
           <div data-tour="dash-chart" style={{ ...card }}>

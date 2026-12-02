@@ -6,7 +6,7 @@ import { Download, ShieldCheck } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, inputStyle, Notice, errMsg } from '../../components/ui';
-import { Table, useLoad, money, qtyFmt, dateFmt, dateTimeFmt } from '../../components/erp/common';
+import { Table, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, localDay } from '../../components/erp/common';
 
 const GROUPS = [
   { label: 'Sales', items: [
@@ -81,9 +81,8 @@ const ErpReports = () => {
   const all = groups.flatMap(g => g.items);
   const [key, setKey] = useState(all[0]?.key);
   const rep = all.find(r => r.key === key);
-  const today = new Date();
-  const [from, setFrom] = useState(new Date(today.getFullYear(), today.getMonth(), 1).toISOString().slice(0, 10));
-  const [to, setTo] = useState(today.toISOString().slice(0, 10));
+  const [from, setFrom] = useState(`${localDay().slice(0, 8)}01`);
+  const [to, setTo] = useState(localDay());
   const [by, setBy] = useState('');
   const [days, setDays] = useState(60);
   const data = useLoad(() => (key ? erp.get(`/analytics/reports/${key}`, { from, to, by: by || undefined, days: rep?.days ? days : undefined }).then(r => r.data) : Promise.resolve([])), [key, from, to, by, days]);

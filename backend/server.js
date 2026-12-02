@@ -48,7 +48,8 @@ app.use(cors(corsOptions));
 // Socket.io initialization with credentials and security CORS
 const io = socket.init(server);
 
-app.use(express.json());
+// Bulk import sends up to 2000 rows in one request; the 100 KB default refused big files.
+app.use(express.json({ limit: '5mb' }));
 
 // Global XSS Sanitization Middleware
 function sanitizeHtml(str) {
@@ -85,6 +86,12 @@ const loginLimiter = rateLimit({
 });
 app.use('/api/auth/login', loginLimiter);
 app.use('/api/auth/customer-login', loginLimiter);
+// Landing-page attendance: one screen is shared by all staff, so a higher limit than sign-in.
+app.use('/api/attendance/kiosk', rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 200,
+  message: { message: 'Too many attempts from this device, please try again after 15 minutes.' }
+}));
 
 // Routes
 // Old single-store modules (legacy POS, inventory, customer portal, rides). They write to the
@@ -107,8 +114,10 @@ app.use('/api/stock', require('./routes/stock'));
 app.use('/api/parties', require('./routes/parties'));
 app.use('/api/purchase', require('./routes/purchase'));
 app.use('/api/selling', require('./routes/selling'));
+app.use('/api/credit', require('./routes/credit'));
 app.use('/api/transfers', require('./routes/transfers'));
 app.use('/api/gate-passes', require('./routes/gatepasses'));
+app.use('/api/delivery-passes', require('./routes/deliveryPasses'));
 app.use('/api/cash', require('./routes/cash'));
 app.use('/api/approvals', require('./routes/approvals'));
 app.use('/api/business', require('./routes/business'));
@@ -197,4 +206,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { app, server };
+module.exports = { app, server, start };

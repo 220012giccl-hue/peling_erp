@@ -16,16 +16,20 @@ const cashService = require('../services/cashService');
 const approvalService = require('../services/approvalService');
 const permissionService = require('../services/permissionService');
 const gatePassService = require('../services/gatePassService');
+const catalogService = require('../services/catalogService');
 const auditService = require('../services/auditService');
 const docMath = require('../utils/docMath');
 const { handle, tx, fail, protect, scopeWhere, writeWarehouse, page } = require('../utils/http');
 const { round3, round4, toP, fromP } = require('../utils/money');
+const { isDryRun, runUnit, importRows, text, blank, num, dateCell } = require('../utils/importRun');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
 
 const itemInclude = { model: ProductVariant, include: [{ model: Product, attributes: ['id', 'name', 'code'] }] };
 const lines = (Model) => ({ model: Model, as: 'Items', include: [itemInclude, { model: Unit, attributes: ['code'] }] });
+const editableLines = () => ({ model: PurchaseOrderItem, as: 'Items', include: [{ model: ProductVariant, include: [{ model: Product, attributes: ['id', 'name', 'code'] }, { model: VariantUnit, as: 'Units', include: [Unit] }] }, { model: Unit, attributes: ['code'] }] });
+const orderInclude = () => [Supplier, editableLines(), { model: Warehouse, attributes: ['code', 'name'] }, { model: Warehouse, as: 'DeliveryWarehouse', attributes: ['id', 'code', 'name'] }];
 
 async function factorOf(variantId, unitId, t) {
   const vu = await VariantUnit.findOne({ where: { variantId, unitId }, transaction: t });
@@ -50,11 +54,52 @@ router.get('/orders', permit('po.view'), handle(async (req) => {
   return rows;
 }));
 
+// Open an order by its number. It can be opened any number of times; each save makes its own purchase.
+router.get('/orders/lookup/:no', permit('po.view'), handle(async (req) => {
+  const sw = scopeWhere(req);
+  const po = await PurchaseOrder.findOne({ where: { docNo: req.params.no.trim(), ...(sw.warehouseId ? { [Op.or]: [{ warehouseId: sw.warehouseId }, { deliveryWarehouseId: sw.warehouseId }] } : {}) }, include: orderInclude() });
+  if (!po) throw fail('Purchase order not found', 404);
+  if (po.status === 'cancelled') throw fail(`${po.docNo} is cancelled`);
+  const purchases = await PurchaseBill.findAll({ where: { purchaseOrderId: po.id }, attributes: ['id', 'docNo', 'billDate', 'grandTotal'], order: [['billDate', 'ASC']] });
+  return { ...po.toJSON(), purchases };
+}));
+
 router.get('/orders/:id', permit('po.view'), handle(async (req) => {
-  const po = await PurchaseOrder.findByPk(req.params.id, { include: [Supplier, lines(PurchaseOrderItem), { model: Warehouse, as: 'DeliveryWarehouse', attributes: ['id', 'code', 'name'] }] });
+  const po = await PurchaseOrder.findByPk(req.params.id, { include: orderInclude() });
   if (!po) throw fail('Purchase order not found', 404);
   return po;
 }));
+
+// An order is only a document: editing it never touches stock or the supplier's account.
+router.put('/orders/:id', permit('po.create'), handle(async (req) => tx(async (t) => {
+  const po = await PurchaseOrder.findByPk(req.params.id, { include: [{ model: PurchaseOrderItem, as: 'Items' }], transaction: t, lock: t.LOCK.UPDATE });
+  if (!po) throw fail('Purchase order not found', 404);
+  if (![po.warehouseId, po.deliveryWarehouseId].includes(writeWarehouse(req))) throw fail('Order belongs to another warehouse', 403);
+  if (po.status === 'cancelled') throw fail('A cancelled order cannot be edited');
+  const items = (req.body.items || []).filter(i => Number(i.qty) > 0);
+  if (!items.length) throw fail('Add at least one item');
+  const supplierId = req.body.supplierId || po.supplierId;
+  if (!(await Supplier.findByPk(supplierId, { transaction: t }))) throw fail('Select a supplier');
+  const calc = [];
+  for (const i of items) calc.push({ ...i, factor: await factorOf(i.variantId, i.unitId, t), m: docMath.line(i) });
+  const tot = docMath.totals(calc.map(c => c.m));
+  const free = [...po.Items];
+  for (const c of calc) {
+    const values = { variantId: c.variantId, unitId: c.unitId, factor: c.factor, qty: c.qty, qtyPcs: round3(c.qty * c.factor), rate: c.rate, discountPercent: c.discountPercent || 0, taxPercent: c.taxPercent || 0, taxAmount: fromP(c.m.taxP), lineTotal: fromP(c.m.totalP) };
+    const at = free.findIndex(x => x.variantId === c.variantId && x.unitId === c.unitId);
+    if (at >= 0) await free.splice(at, 1)[0].update(values, { transaction: t });
+    else await PurchaseOrderItem.create({ ...values, purchaseOrderId: po.id }, { transaction: t });
+  }
+  for (const gone of free) {
+    if (await GoodsReceiptItem.count({ where: { purchaseOrderItemId: gone.id }, transaction: t })) await gone.update({ qty: 0, qtyPcs: 0, taxAmount: 0, lineTotal: 0 }, { transaction: t });
+    else await gone.destroy({ transaction: t });
+  }
+  const before = { grandTotal: po.grandTotal };
+  await po.update({ supplierId, deliveryWarehouseId: req.body.deliveryWarehouseId || po.deliveryWarehouseId, expectedDate: req.body.expectedDate || null, notes: req.body.notes,
+    subTotal: tot.subTotal, discountTotal: tot.discountTotal, taxTotal: tot.taxTotal, grandTotal: tot.grandTotal }, { transaction: t });
+  await auditService.log(req, { module: 'purchase', action: 'PO_EDIT', recordType: 'purchase_order', recordId: po.id, oldValue: before, newValue: { grandTotal: tot.grandTotal } }, t);
+  return po;
+})));
 
 // body: { supplierId, deliveryWarehouseId?, expectedDate, paymentTermsDays, notes, items:[{variantId, unitId, qty, rate, discountPercent, taxPercent}], submit, approvalId }
 router.post('/orders', permit('po.create'), handle(async (req) => {
@@ -187,7 +232,7 @@ async function createGRN(req, body, t, { autoApprove } = {}) {
   }, { transaction: t });
   for (const i of items) {
     let rate = Number(i.rate || 0);
-    let disc = 0;
+    let disc = Number(i.discountPercent || 0);
     let poItem = null;
     if (i.purchaseOrderItemId) {
       poItem = po?.Items.find(x => x.id === i.purchaseOrderItemId);
@@ -202,6 +247,10 @@ async function createGRN(req, body, t, { autoApprove } = {}) {
     const rejected = Number(i.rejectedQty || 0);
     const accepted = i.acceptedQty !== undefined ? Number(i.acceptedQty) : received - rejected;
     if (accepted < 0 || accepted + rejected > received + 0.0005) throw fail('Accepted + rejected cannot be more than received');
+    const bonus = Math.max(0, Number(i.bonusQty || 0));
+    if (bonus > accepted + 0.0005) throw fail('Bonus quantity cannot be more than the quantity received');
+    // Free goods have no price of their own: the paid amount is spread over every piece that came in.
+    const paidShare = accepted > 0 ? (accepted - bonus) / accepted : 1;
     if (poItem) {
       const left = (Number(poItem.qtyPcs) - Number(poItem.receivedQtyPcs)) / factor;
       if (accepted > left + 0.0005) throw fail(`Receiving more than ordered (${round3(left)} left)`);
@@ -209,7 +258,7 @@ async function createGRN(req, body, t, { autoApprove } = {}) {
     await GoodsReceiptItem.create({
       goodsReceiptId: grn.id, purchaseOrderItemId: poItem?.id || null, variantId, unitId, factor,
       receivedQty: received, acceptedQty: accepted, rejectedQty: rejected, acceptedQtyPcs: round3(accepted * factor), rejectReason: i.rejectReason,
-      rate, unitCostPcs: round4((rate * (1 - disc / 100)) / factor),
+      rate, bonusQty: round3(bonus), unitCostPcs: round4((rate * (1 - disc / 100) * paidShare) / factor),
     }, { transaction: t });
   }
   const eff = await permissionService.getEffective(req.user, warehouseId);
@@ -238,7 +287,7 @@ router.get('/bills', permit.any(['pbill.create', 'po.view', 'spay.create']), han
   const where = scopeWhere(req);
   if (req.query.supplierId) where.supplierId = req.query.supplierId;
   if (req.query.unpaid === '1') Object.assign(where, { status: 'posted', dueAmount: { [Op.gt]: 0 } });
-  return PurchaseBill.findAll({ where, include: [Supplier, lines(PurchaseBillItem)], order: [['createdAt', 'DESC']], ...page(req) });
+  return PurchaseBill.findAll({ where, include: [Supplier, lines(PurchaseBillItem), { model: PurchaseOrder, as: 'Order', attributes: ['docNo'] }], order: [['createdAt', 'DESC']], ...page(req, 1000) });
 }));
 
 async function postBill(bill, t) {
@@ -249,22 +298,77 @@ async function postBill(bill, t) {
 
 // body: { supplierId, supplierBillNo, billDate, dueDate, notes, grnIds:[...], rates:{ grnItemId: rate }, taxPercent,
 //         direct: true, items:[{variantId, unitId, qty, rate, discountPercent, taxPercent}] (direct cash purchase), approvalId }
-router.post('/bills', permit('pbill.create'), handle(async (req) => tx(async (t) => {
+router.post('/bills', permit('pbill.create'), handle(async (req) => tx(async (t) => createBill(req, req.body, t))));
+
+// Sale prices typed on a purchase line (per the line's unit) become the common Retail / Wholesale price.
+// They must be above what one unit cost on this purchase, or the item could never be sold (sale floor rule).
+async function setSalePricesFromPurchase(req, items, t) {
+  const price = (v) => (v === undefined || v === null || v === '' ? 0 : Number(v));
+  const withPrices = items.filter(i => price(i.retailPrice) > 0 || price(i.wholesalePrice) > 0);
+  if (!withPrices.length) return;
+  if (!(req.user.isOwner || req.rights?.permissions?.has('price.manage'))) throw fail('Only the Owner or a user with the right to manage prices can set sale prices', 403);
+  for (const i of withPrices) {
+    const qty = Number(i.qty || 0);
+    const bonus = Math.max(0, Number(i.bonusQty || 0));
+    const unitCost = qty + bonus > 0 ? Number(i.rate || 0) * (1 - Number(i.discountPercent || 0) / 100) * qty / (qty + bonus) : 0;
+    const variant = await ProductVariant.findByPk(i.variantId, { include: [Product], transaction: t });
+    const name = `${variant?.Product?.name || 'Item'}${variant?.sizeLabel ? ` (${variant.sizeLabel})` : ''}`;
+    for (const [key, priceType, label] of [['retailPrice', 'retail', 'Retail'], ['wholesalePrice', 'wholesale', 'Wholesale']]) {
+      const value = price(i[key]);
+      if (!(value > 0)) continue;
+      if (value <= unitCost + 1e-9) throw fail(`${label} price of ${name} (Rs ${value}) is at or below its purchase rate (Rs ${round4(unitCost)}). Enter a higher price.`);
+      await catalogService.setPrice({ variantId: i.variantId, unitId: i.unitId, priceType, warehouseId: null, price: value, userId: req.user.id }, t);
+    }
+  }
+}
+
+// Last purchase rate per piece of each size (newest purchase line, else the stock's last cost), so a
+// purchase order can be priced from the quantity alone.
+router.get('/last-rates', permit.any(['po.create', 'pbill.create']), handle(async (req) => {
+  const ids = String(req.query.variantIds || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 500);
+  const out = {};
+  for (const variantId of ids) {
+    const last = await PurchaseBillItem.findOne({
+      where: { variantId }, include: [{ model: PurchaseBill, attributes: [], where: { status: 'posted' } }], order: [[PurchaseBill, 'billDate', 'DESC']],
+    });
+    if (last && Number(last.qty) > 0) {
+      const pcs = Number(last.qtyPcs) || Number(last.qty) * Number(last.factor || 1);
+      out[variantId] = { ratePcs: round4(Number(last.qty) * Number(last.rate) * (1 - Number(last.discountPercent || 0) / 100) / pcs), source: 'last purchase' };
+      continue;
+    }
+    const st = await WarehouseStock.findOne({ where: { variantId, lastPurchaseCost: { [Op.gt]: 0 } }, order: [['updatedAt', 'DESC']] });
+    if (st) out[variantId] = { ratePcs: Number(st.lastPurchaseCost), source: 'stock' };
+  }
+  return out;
+}));
+
+async function createBill(req, body, t) {
   const warehouseId = writeWarehouse(req);
-  const { supplierId, supplierBillNo, billDate, notes, approvalId } = req.body;
+  const { supplierId, supplierBillNo, billDate, notes, approvalId } = body;
   if (!supplierId) throw fail('Select a supplier');
   const supplier = await Supplier.findByPk(supplierId, { transaction: t });
   if (!supplier) throw fail('Supplier not found');
 
-  let grnIds = req.body.grnIds || [];
+  let grnIds = body.grnIds || [];
   let isDirect = false;
-  if (req.body.direct) {
+  let purchaseOrderId = null;
+  if (body.direct) {
     // Direct purchase: receive the goods now (auto GRN), then bill.
     const eff = await permissionService.getEffective(req.user, warehouseId);
     if (!eff.permissions.has('grn.create')) throw fail('You also need the right to receive goods', 403);
+    const keys = (body.items || []).map(i => `${i.variantId}:${i.unitId}`);
+    if (new Set(keys).size !== keys.length) throw fail('An item is listed twice. Put its quantity on one line.');
+    if (body.purchaseOrderId) {
+      const order = await PurchaseOrder.findByPk(body.purchaseOrderId, { transaction: t, lock: t.LOCK.UPDATE });
+      if (!order || order.status === 'cancelled') throw fail('Purchase order not found');
+      purchaseOrderId = order.id;
+      if (['pending_approval', 'approved', 'partially_received', 'draft'].includes(order.status)) await order.update({ status: 'received' }, { transaction: t });
+    }
+    // What really came is recorded as it is; the order is only a reference, so more or less than ordered is fine.
     const grn = await createGRN(req, {
-      supplierId, notes, freightAmount: req.body.freightAmount, labourAmount: req.body.labourAmount,
-      items: (req.body.items || []).map(i => ({ variantId: i.variantId, unitId: i.unitId, receivedQty: i.qty, rate: i.rate })),
+      supplierId, notes, freightAmount: body.freightAmount, labourAmount: body.labourAmount,
+      items: (body.items || []).map(i => ({ variantId: i.variantId, unitId: i.unitId, receivedQty: Number(i.qty || 0) + Math.max(0, Number(i.bonusQty || 0)),
+        bonusQty: Math.max(0, Number(i.bonusQty || 0)), rate: i.rate, discountPercent: i.discountPercent })),
     }, t, { autoApprove: true });
     grnIds = [grn.id];
     isDirect = true;
@@ -279,19 +383,20 @@ router.post('/bills', permit('pbill.create'), handle(async (req) => tx(async (t)
   }
 
   const { limit: tolerance } = await limitOf(req.user, warehouseId, 'pbill.mismatch.maxPercent');
-  const directItems = req.body.items || [];
+  const directItems = body.items || [];
   let mismatch = false;
   const calc = [];
   for (const g of grns) {
     for (const it of g.Items) {
       if (!(Number(it.acceptedQty) > 0)) continue;
       const poRate = Number(it.rate);
-      const rate = req.body.rates?.[it.id] !== undefined ? Number(req.body.rates[it.id]) : poRate;
+      const rate = body.rates?.[it.id] !== undefined ? Number(body.rates[it.id]) : poRate;
       if (poRate > 0 && Math.abs(rate - poRate) / poRate * 100 > Math.max(tolerance, 0) + 1e-9) mismatch = true;
       const di = isDirect ? directItems.find(d => d.variantId === it.variantId && d.unitId === it.unitId) : null;
-      const taxPercent = di ? Number(di.taxPercent || 0) : Number(req.body.taxPercent || 0);
+      const taxPercent = di ? Number(di.taxPercent || 0) : Number(body.taxPercent || 0);
       const discountPercent = di ? Number(di.discountPercent || 0) : 0;
-      calc.push({ it, poRate, rate, taxPercent, discountPercent, m: docMath.line({ qty: it.acceptedQty, rate, taxPercent, discountPercent }) });
+      const paidQty = round3(Number(it.acceptedQty) - Number(it.bonusQty || 0));
+      calc.push({ it, poRate, rate, taxPercent, discountPercent, paidQty, m: docMath.line({ qty: paidQty, rate, taxPercent, discountPercent }) });
     }
   }
   const tot = docMath.totals(calc.map(c => c.m));
@@ -300,18 +405,19 @@ router.post('/bills', permit('pbill.create'), handle(async (req) => tx(async (t)
     matchStatus = (approvalId && await approvalService.consume(approvalId, 'pbill_mismatch', { warehouseId }, t)) ? 'mismatch_approved' : 'mismatch_pending';
   }
   const docNo = await sequenceService.next(warehouseId, 'PB', t);
-  const dueDate = req.body.dueDate || (supplier.paymentTermsDays ? new Date(Date.now() + supplier.paymentTermsDays * 86400000) : null);
+  const dueDate = body.dueDate || (supplier.paymentTermsDays ? new Date(Date.now() + supplier.paymentTermsDays * 86400000) : null);
   const bill = await PurchaseBill.create({
-    docNo, warehouseId, supplierId, supplierBillNo, billDate: billDate || new Date(), dueDate, notes, isDirect, matchStatus,
+    docNo, warehouseId, supplierId, supplierBillNo, billDate: billDate || new Date(), dueDate, notes, isDirect, purchaseOrderId, matchStatus,
     subTotal: tot.subTotal, discountTotal: tot.discountTotal, taxTotal: tot.taxTotal, grandTotal: tot.grandTotal, dueAmount: tot.grandTotal,
     status: 'draft', createdBy: req.user.id,
   }, { transaction: t });
   await PurchaseBillItem.bulkCreate(calc.map(c => ({
     purchaseBillId: bill.id, goodsReceiptItemId: c.it.id, variantId: c.it.variantId, unitId: c.it.unitId, factor: c.it.factor,
-    qty: c.it.acceptedQty, qtyPcs: c.it.acceptedQtyPcs, rate: c.rate, poRate: c.poRate, discountPercent: c.discountPercent,
+    qty: c.paidQty, bonusQty: Number(c.it.bonusQty || 0), qtyPcs: c.it.acceptedQtyPcs, rate: c.rate, poRate: c.poRate, discountPercent: c.discountPercent,
     taxPercent: c.taxPercent, taxAmount: fromP(c.m.taxP), lineTotal: fromP(c.m.totalP),
   })), { transaction: t });
   await GoodsReceipt.update({ billed: true }, { where: { id: grnIds }, transaction: t });
+  if (isDirect) await setSalePricesFromPurchase(req, directItems, t);
 
   if (matchStatus === 'mismatch_pending') {
     await approvalService.request({ warehouseId, type: 'pbill_mismatch', refType: 'purchase_bill', refId: bill.id, requestedBy: req.user.id,
@@ -321,7 +427,135 @@ router.post('/bills', permit('pbill.create'), handle(async (req) => tx(async (t)
   }
   await auditService.log(req, { module: 'purchase', action: 'BILL_CREATE', recordType: 'purchase_bill', recordId: bill.id, newValue: { docNo, grandTotal: tot.grandTotal, matchStatus } }, t);
   return PurchaseBill.findByPk(bill.id, { transaction: t });
-})));
+}
+
+// ---------------- purchase import (Excel / CSV) ----------------
+// One row per item line. Rows with the same supplier and supplier bill no. make one purchase,
+// saved exactly like "New purchase": stock in at the selected branch, average cost, supplier account.
+// A bill already entered for that supplier is never entered again.
+const normName = (v) => text(v).toLowerCase().replace(/\s+/g, ' ');
+const normSize = (v) => text(v).toLowerCase().replace(/×/g, 'x').replace(/[^a-z0-9.x]/g, '');
+
+router.post('/bills/import', permit('pbill.create'), handle(async (req) => {
+  const dryRun = isDryRun(req);
+  const warehouseId = writeWarehouse(req);
+  const eff = await permissionService.getEffective(req.user, warehouseId);
+  if (!eff.permissions.has('grn.create')) throw fail('You also need the right to receive goods', 403);
+  const rows = importRows(req);
+
+  const supplierByName = new Map((await Supplier.findAll({ attributes: ['id', 'name'] })).map(x => [normName(x.name), x]));
+  const variants = await ProductVariant.findAll({ include: [{ model: Product, attributes: ['id', 'name', 'code'] }, { model: VariantUnit, as: 'Units', include: [Unit] }] });
+  const byCode = new Map();
+  const byNameSize = new Map();
+  const byName = new Map();
+  for (const v of variants) {
+    if (v.sku) byCode.set(v.sku.toLowerCase(), v);
+    const n = normName(v.Product?.name);
+    byNameSize.set(`${n}|${normSize(v.sizeLabel)}`, v);
+    if (!byName.has(n)) byName.set(n, []);
+    byName.get(n).push(v);
+  }
+
+  const errors = [];
+  const badBills = new Set();
+  const groups = new Map();
+  for (const r of rows) {
+    const problems = [];
+    const supplierName = text(r.supplierName);
+    const billNo = text(r.supplierBillNo);
+    const billKey = `${normName(supplierName)}|${billNo.toLowerCase()}`;
+    const label = [supplierName, billNo && `bill ${billNo}`].filter(Boolean).join(' · ');
+    if (!supplierName) problems.push('Supplier name is missing');
+    if (!billNo) problems.push('Supplier bill no. is missing');
+    const supplier = supplierName ? supplierByName.get(normName(supplierName)) : null;
+    if (supplierName && !supplier) problems.push(`Supplier "${supplierName}" was not found. Add the supplier first`);
+
+    let variant = null;
+    const code = text(r.sku);
+    const itemName = text(r.itemName);
+    const size = text(r.size);
+    if (code) {
+      variant = byCode.get(code.toLowerCase());
+      if (!variant) problems.push(`Item code "${code}" was not found`);
+    } else if (itemName) {
+      const n = normName(itemName);
+      const sizes = byName.get(n) || [];
+      if (size) variant = byNameSize.get(`${n}|${normSize(size)}`);
+      else if (sizes.length === 1) [variant] = sizes;
+      if (!variant) {
+        if (!sizes.length) problems.push(`Item "${itemName}" was not found`);
+        else if (size) problems.push(`Size "${size}" of "${itemName}" was not found`);
+        else problems.push(`"${itemName}" has more than one size. Enter the size or the item code`);
+      }
+    } else problems.push('Enter the item code, or the item name and size');
+
+    let unit = null;
+    if (variant) {
+      const uc = (text(r.unit) || 'pcs').toLowerCase();
+      unit = variant.Units.find(u => u.Unit?.code?.toLowerCase() === uc || u.Unit?.name?.toLowerCase() === uc);
+      if (!unit) problems.push(`Unit "${uc}" is not set up for this item. Use ${variant.Units.map(u => u.Unit?.code).filter(Boolean).join(' or ')}`);
+    }
+    const qty = num(r.qty, 'Quantity', { allowZero: false });
+    if (blank(r.qty)) problems.push('Quantity is missing'); else if (qty.error) problems.push(qty.error);
+    const rate = num(r.rate, 'Rate', { allowZero: false });
+    if (blank(r.rate)) problems.push('Rate is missing'); else if (rate.error) problems.push(rate.error);
+    const disc = num(r.discountPercent, 'Discount %');
+    if (disc.error) problems.push(disc.error); else if (disc.value > 100) problems.push('Discount % cannot be more than 100');
+    const tax = num(r.taxPercent, 'Tax %');
+    if (tax.error) problems.push(tax.error); else if (tax.value > 100) problems.push('Tax % cannot be more than 100');
+    const freight = num(r.freightAmount, 'Freight');
+    if (freight.error) problems.push(freight.error);
+    const date = dateCell(r.billDate, 'Bill date');
+    if (date.error) problems.push(date.error);
+
+    if (!groups.has(billKey)) groups.set(billKey, { key: billKey, label, supplier, billNo, rows: [], lines: [], date: undefined, freight: undefined, notes: '' });
+    const g = groups.get(billKey);
+    g.rows.push(r._row);
+    if (!problems.length) {
+      const twice = g.lines.find(l => l.variantId === variant.id && l.unitId === unit.unitId);
+      if (twice) problems.push(`This item is already on row ${twice.row} of the same bill. Put its quantity on one row`);
+      if (date.value && g.date && date.value.getTime() !== g.date.getTime()) problems.push('All rows of one bill must have the same bill date');
+    }
+    if (problems.length) {
+      errors.push({ row: r._row, label, message: problems.join('. ') });
+      badBills.add(billKey);
+      continue;
+    }
+    if (date.value) g.date = date.value;
+    if (g.freight === undefined && freight.value !== undefined) g.freight = freight.value;
+    if (!g.notes && text(r.notes)) g.notes = text(r.notes);
+    g.lines.push({ row: r._row, variantId: variant.id, unitId: unit.unitId, qty: qty.value, rate: rate.value, discountPercent: disc.value || 0, taxPercent: tax.value || 0 });
+  }
+
+  const results = [];
+  let created = 0;
+  for (const g of groups.values()) {
+    if (badBills.has(g.key)) {
+      const good = g.rows.filter(n => !errors.some(e => e.row === n));
+      if (good.length) errors.push({ row: good[0], rows: good, label: g.label, message: 'Not imported, because another row of the same bill has an error' });
+      continue;
+    }
+    try {
+      const out = await runUnit(dryRun, async (t) => {
+        const dup = await PurchaseBill.findOne({ where: { supplierId: g.supplier.id, supplierBillNo: g.billNo, status: { [Op.ne]: 'cancelled' } }, transaction: t });
+        if (dup) throw fail(`Bill ${g.billNo} from ${g.supplier.name} is already entered as ${dup.docNo}`);
+        const bill = await createBill(req, {
+          supplierId: g.supplier.id, supplierBillNo: g.billNo, billDate: g.date, notes: g.notes || 'Imported from file', direct: true,
+          freightAmount: g.freight || 0, items: g.lines.map(({ row, ...l }) => l),
+        }, t);
+        return { docNo: bill.docNo, total: Number(bill.grandTotal) };
+      });
+      created += 1;
+      results.push({ rows: g.rows, action: 'create', label: `${g.supplier.name} · bill ${g.billNo}`,
+        detail: `${g.lines.length} line(s) · total Rs ${out.total.toLocaleString('en-PK')}${dryRun ? '' : ` · ${out.docNo}`}` });
+    } catch (err) {
+      errors.push({ row: g.rows[0], rows: g.rows, label: g.label, message: err.message });
+    }
+  }
+  errors.sort((a, b) => a.row - b.row);
+  if (!dryRun) await auditService.log(req, { module: 'purchase', action: 'IMPORT', recordType: 'purchase_bill', newValue: { file: text(req.body.fileName) || null, rows: rows.length, created, errors: errors.length } });
+  return { dryRun, total: rows.length, created, updated: 0, errors, notes: [], results };
+}));
 
 async function approveBillMismatch(id, t) {
   const bill = await PurchaseBill.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });

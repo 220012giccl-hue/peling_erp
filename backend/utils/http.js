@@ -12,7 +12,7 @@ const handle = (fn) => async (req, res) => {
     if (res.headersSent) return;
     let status = err.status || 500;
     let message = err.message;
-    if (err.name === 'SequelizeUniqueConstraintError') { status = 400; message = 'This code / barcode / number is already used'; }
+    if (err.name === 'SequelizeUniqueConstraintError') { status = 400; message = duplicateMessage(err); }
     if (err.name === 'SequelizeValidationError') { status = 400; message = err.errors.map(e => e.message).join(', '); }
     if (status >= 500) console.error(err);
     const body = { message };
@@ -24,6 +24,17 @@ const handle = (fn) => async (req, res) => {
 };
 
 // Runs fn inside a transaction.
+// "Barcode "123" is already used. Enter a different one." instead of a bare database error.
+const FIELD_LABELS = { sku: 'Item code (SKU)', barcode: 'Barcode', code: 'Code', docNo: 'Document number', email: 'Email', phone: 'Phone number',
+  username: 'Username', cnic: 'CNIC', name: 'Name', supplierBillNo: 'Supplier bill no.', employeeId: 'Employee ID' };
+function duplicateMessage(err) {
+  const e = (err.errors || [])[0] || {};
+  const field = e.path || Object.keys(err.fields || {})[0] || '';
+  const value = e.value ?? (err.fields || {})[field];
+  const label = FIELD_LABELS[field] || (field ? field.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase()) : 'This value');
+  return `${label}${value !== undefined && value !== null && value !== '' ? ` "${value}"` : ''} is already used. Enter a different one.`;
+}
+
 const tx = (fn) => sequelize.transaction(fn);
 
 // The warehouse a write must happen in (a specific one, never "all").

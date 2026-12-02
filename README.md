@@ -230,6 +230,28 @@ cd backend && npm test        # 51 API tests on a fresh erp_paneling_test (RBAC,
 cd ui-tests && npm run reset && npm test   # every screen, button and flow in headless Chrome (see ui-tests/README.md)
 ```
 
+## Live logins (https://erppeeling.lancerstech.com)
+
+**Do not commit or share this section.** These are real passwords for the live site. The demo table below is only for a local `npm run seed:demo`.
+
+| Role | Login | Password | Warehouse |
+|---|---|---|---|
+| Owner (everything) | `erpowner@gmail.com` | Temporary password on the server; set a new one at first login | all |
+| Admin | `admin@erp.local` | `DxwXPrVNBjKPcBZ33K` | all |
+| Auditor (read-only, sees cost/profit) | `auditor@erp.local` | `qEsSgdat9LrcaAZfKw` | all |
+| Warehouse Head — Head Office | `usman.head@erp.local` | `Rr2VzBfUZqGRJBYNX2` | HO |
+| Purchase Officer | `bilal.purchase@erp.local` | `5Z5tNu3Zf4ED4QEXZ7` | HO |
+| Store Keeper | `kamran.store@erp.local` | `WDzUGQLY5EcFzWJUDU` | HO |
+| Gate Keeper | `rashid.gate@erp.local` | `tUhLVLXFb9BcJfDkzV` | HO |
+| Accountant | `nadia.accounts@erp.local` | `MWKQqSTZhZramv7pkW` | HO |
+| Warehouse Head — Lahore Shop | `imran.head@erp.local` | `peJ3Wxs3gT7pa98CgC` | LHR |
+| Cashier (retail counter) | `sana.cashier@erp.local` | `FQxGeuPgded2JGBvDF` | LHR |
+| Salesman (wholesale) | `faisal.sales@erp.local` | `RPu2vGsnaPBYEZYqhY` | LHR |
+| Gate Keeper | `akram.gate@erp.local` | `CCvgKBRC3hBPsrPuVD` | LHR |
+| Warehouse Head — Faisalabad | `tariq.head@erp.local` | `jgARHGwSzv8NZkFGMS` | FSD |
+| Cashier | `zain.cashier@erp.local` | `NHX2QeGzVFE6PBe4kT` | FSD |
+| Store Keeper | `saeed.store@erp.local` | `mtbW2UApkZakTtHWP8` | FSD |
+
 ## Demo logins (after `npm run seed:demo`)
 
 Login with email, phone or username. Everyone except the owner/admin sees only their own warehouse.

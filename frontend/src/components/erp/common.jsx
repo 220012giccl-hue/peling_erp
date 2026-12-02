@@ -9,8 +9,32 @@ import { Button, Notice, inputStyle, card, errMsg, Badge } from '../ui';
 
 export const money = (v) => Number(v || 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const qtyFmt = (v) => Number(v || 0).toLocaleString('en-PK', { maximumFractionDigits: 3 });
+// Today (or a date) as YYYY-MM-DD on this computer's clock; toISOString would give the UTC date.
+export const localDay = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 export const dateFmt = (v) => (v ? new Date(v).toLocaleDateString('en-GB') : '—');
-export const dateTimeFmt = (v) => (v ? new Date(v).toLocaleString('en-GB') : '—');
+export const dateTimeFmt = (v) => (v ? new Date(v).toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase() : '—');
+
+// Prints a /print/... page from a hidden frame: no new tab, and the screen stays usable.
+// Phones cannot print from a frame, so they (and a page that fails to load) open it in a tab.
+export const printPage = (url) => {
+  if (window.matchMedia('(pointer: coarse)').matches) { window.open(url, '_blank', 'noopener'); return; }
+  document.getElementById('erp-print-frame')?.remove();
+  const frame = document.createElement('iframe');
+  frame.id = 'erp-print-frame';
+  frame.title = 'print';
+  frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:1000px;height:1200px;border:0';
+  const onMessage = (e) => {
+    if (e.origin !== window.location.origin || e.source !== frame.contentWindow || !e.data?.erpPrintFailed) return;
+    window.removeEventListener('message', onMessage);
+    frame.remove();
+    window.open(url, '_blank', 'noopener');
+  };
+  window.addEventListener('message', onMessage);
+  frame.onload = () => frame.contentWindow.addEventListener('afterprint', () => { window.removeEventListener('message', onMessage); frame.remove(); });
+  frame.src = url;
+  document.body.appendChild(frame);
+};
+export const reportPrintFailed = () => { if (window.parent !== window) window.parent.postMessage({ erpPrintFailed: true }, window.location.origin); };
 
 // Loads data and reloads when the warehouse or deps change.
 export function useLoad(fn, deps = []) {
@@ -75,7 +99,7 @@ export const NeedWarehouse = ({ children }) => {
 };
 
 // Search a size by name/SKU/size/barcode; pick unit and qty.
-export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item / size...', autoFocus, inputRef }) => {
+export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item / size...', autoFocus, inputRef, inline }) => {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
   const [hi, setHi] = useState(0);
@@ -122,7 +146,7 @@ export const ItemPicker = ({ onPick, placeholder = 'Scan barcode or search item 
           else if (e.key === 'Escape') { setResults([]); }
         }} />
       {results.length > 0 && (
-        <div ref={listRef} style={{ position: 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, marginTop: 4, maxHeight: 320, overflowY: 'auto', boxShadow: '0 10px 30px rgba(0,0,0,0.12)' }}>
+        <div ref={listRef} style={{ position: inline ? 'static' : 'absolute', zIndex: 30, top: '100%', left: 0, right: 0, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, marginTop: 4, maxHeight: 320, overflowY: 'auto', boxShadow: '0 10px 30px rgba(0,0,0,0.12)' }}>
           {results.map((v, i) => {
             const stock = v.Stocks?.[0] ? Number(v.Stocks[0].qty) : 0;
             return (

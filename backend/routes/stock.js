@@ -16,6 +16,7 @@ const auditService = require('../services/auditService');
 const stockCheckService = require('../services/stockCheckService');
 const { handle, tx, fail, protect, scopeWhere, writeWarehouse, page } = require('../utils/http');
 const { round3, toP, fromP } = require('../utils/money');
+const dates = require('../utils/dates');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
@@ -51,8 +52,8 @@ router.get('/movements', permit('stock.movements.view'), handle(async (req) => {
   if (req.query.variantId) where.variantId = req.query.variantId;
   if (req.query.from || req.query.to) {
     where.movedAt = {};
-    if (req.query.from) where.movedAt[Op.gte] = new Date(req.query.from);
-    if (req.query.to) where.movedAt[Op.lte] = new Date(`${req.query.to}T23:59:59`);
+    if (req.query.from) where.movedAt[Op.gte] = dates.dayStart(req.query.from);
+    if (req.query.to) where.movedAt[Op.lte] = dates.dayEnd(req.query.to);
   }
   const rows = await StockMovement.findAll({
     where, include: [{ model: ProductVariant, include: [Product] }, { model: Warehouse, attributes: ['code'] }, { model: User, attributes: ['name'] }],

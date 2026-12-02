@@ -1,208 +1,178 @@
-// Purchases: suppliers, purchase orders, goods receipt (GRN), bills, returns, payments.
+// Purchases: purchase orders (own page), purchases (stock in + supplier account), purchase returns, suppliers.
+// Supplier payments are made from Cash & expenses > Supplier payments. The old goods-receipt screens are
+// not shown: "New purchase" receives the goods by itself (the server keeps that record).
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Plus } from 'lucide-react';
-import { ExcelButtons } from '../../components/erp/xlsx';
+import { DataTools } from '../../components/erp/xlsx';
+import { SUPPLIER_COLUMNS, SUPPLIER_EXAMPLES, SUPPLIER_EXPORT, PURCHASE_COLUMNS, PURCHASE_EXAMPLES, PURCHASE_EXPORT } from '../../components/erp/dataColumns';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, errMsg } from '../../components/ui';
-import { Table, Tabs, useLoad, money, qtyFmt, dateFmt, Status, NeedWarehouse } from '../../components/erp/common';
+import { Table, Tabs, useLoad, money, qtyFmt, Status, NeedWarehouse, dateTimeFmt, unitsOf, printPage } from '../../components/erp/common';
 import LineEditor, { linesPayload } from '../../components/erp/LineEditor';
 import PartyLedger from '../../components/erp/PartyLedger';
 
+// A saved order line back in the line editor.
+const orderLine = (i) => ({ variant: i.ProductVariant, units: unitsOf(i.ProductVariant), unitId: i.unitId, qty: Number(i.qty), rate: Number(i.rate),
+  discountPercent: Number(i.discountPercent) || '', taxPercent: Number(i.taxPercent) || '', bonusQty: '', retailPrice: '', wholesalePrice: '' });
+
+const ymd = (d) => {
+  if (!d) return '';
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+};
+// One row per purchase line, in the same layout as the import template.
+const purchaseExportRows = (bills) => bills.flatMap(b => (b.Items || []).map(i => ({
+  docNo: b.docNo, supplierName: b.Supplier?.name || '', supplierBillNo: b.supplierBillNo || '', billDate: ymd(b.billDate),
+  sku: i.ProductVariant?.sku || '', itemName: i.ProductVariant?.Product?.name || '', size: i.ProductVariant?.sizeLabel || '', unit: i.Unit?.code || '',
+  qty: Number(i.qty), rate: Number(i.rate), discountPercent: Number(i.discountPercent) || 0, taxPercent: Number(i.taxPercent) || 0,
+  lineTotal: Number(i.lineTotal), billTotal: Number(b.grandTotal), due: Number(b.dueAmount), status: b.status,
+})));
+
+const SUPPLIER_FIELDS = [['name', 'Supplier name'], ['contactPerson', 'Contact person'], ['phone', 'Phone'], ['email', 'Email'], ['city', 'City'], ['address', 'Address'], ['taxNo', 'Tax no. (NTN / STRN)']];
+const TABS = ['orders', 'bills', 'returns', 'suppliers'];
+
 const Purchases = () => {
   const { can, access, warehouseId } = useAuth();
-  const [tab, setTab] = useState('orders');
-  const [msg, setMsg] = useState(null);
+  const navigate = useNavigate();
+  const warehouseName = (access.warehouses || []).find(w => w.id === warehouseId)?.name;
+  const query = new URLSearchParams(window.location.search);
+  const [tab, setTab] = useState(TABS.includes(query.get('tab')) ? query.get('tab') : 'orders');
+  const [msg, setMsg] = useState(query.get('saved') ? { type: 'success', text: 'Purchase order saved' } : null);
   const suppliers = useLoad(() => (can('supplier.view') ? erp.get('/parties/suppliers').then(r => r.data) : Promise.resolve([])));
   const orders = useLoad(() => (tab === 'orders' ? erp.get('/purchase/orders').then(r => r.data) : Promise.resolve([])), [tab]);
-  const grns = useLoad(() => (tab === 'grns' || tab === 'bills' ? erp.get('/purchase/grns').then(r => r.data) : Promise.resolve([])), [tab]);
-  const bills = useLoad(() => (tab === 'bills' || tab === 'payments' ? erp.get('/purchase/bills').then(r => r.data) : Promise.resolve([])), [tab]);
+  const bills = useLoad(() => (tab === 'bills' ? erp.get('/purchase/bills').then(r => r.data) : Promise.resolve([])), [tab]);
   const returns = useLoad(() => (tab === 'returns' ? erp.get('/purchase/returns').then(r => r.data) : Promise.resolve([])), [tab]);
-  const payments = useLoad(() => (tab === 'payments' ? erp.get('/purchase/payments').then(r => r.data) : Promise.resolve([])), [tab]);
-  const accounts = useLoad(() => (can('cash.view') ? erp.get('/cash/accounts').then(r => r.data) : Promise.resolve([])));
 
   const [modal, setModal] = useState(null); // { kind, ... }
+  const [modalError, setModalError] = useState('');
   const [ledger, setLedger] = useState(null);
-  const ok = (text) => { setMsg({ type: 'success', text }); setModal(null); };
-  const run = async (fn, text) => { setMsg(null); try { await fn(); ok(text); [orders, grns, bills, returns, payments, suppliers].forEach(x => x.reload()); } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); } };
+  const open = (m) => { setModalError(''); setModal(m); };
+  // Errors of a window are shown inside that window, at the top, where the person is looking.
+  const run = async (fn, text) => {
+    setMsg(null);
+    setModalError('');
+    try {
+      await fn();
+      setMsg({ type: 'success', text });
+      setModal(null);
+      [orders, bills, returns, suppliers].forEach(x => x.reload());
+    } catch (e) {
+      if (modal) {
+        setModalError(errMsg(e));
+        setTimeout(() => document.querySelector('[data-testid="modal-error"]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 30);
+      } else setMsg({ type: 'error', text: errMsg(e) });
+    }
+  };
+  const ModalError = () => (modalError ? <div data-testid="modal-error"><Notice type="error">{modalError}</Notice></div> : null);
 
   const supplierSelect = (value, onChange) => (
-    <select required style={inputStyle} value={value || ''} onChange={e => onChange(e.target.value)}>
+    <select required aria-label="Supplier" style={inputStyle} value={value || ''} onChange={e => onChange(e.target.value)}>
       <option value="">— supplier —</option>
-      {(suppliers.data || []).map(s => <option key={s.id} value={s.id}>{s.name} {s.balance ? `(owe ${money(s.balance)})` : ''}</option>)}
+      {(suppliers.data || []).map(s => <option key={s.id} value={s.id}>{s.name}{s.city ? ` · ${s.city}` : ''}</option>)}
     </select>
   );
 
-  const openReceive = async (po) => {
-    const r = await erp.get(`/purchase/orders/${po.id}`);
-    setModal({ kind: 'grn', po: r.data, freightAmount: '', labourAmount: '', supplierChallanNo: '', vehicleNo: '',
-      lines: r.data.Items.map(i => ({ id: i.id, name: `${i.ProductVariant?.Product?.name} ${i.ProductVariant?.sizeLabel}`, unit: i.Unit?.code,
-        left: (Number(i.qtyPcs) - Number(i.receivedQtyPcs)) / Number(i.factor), receivedQty: (Number(i.qtyPcs) - Number(i.receivedQtyPcs)) / Number(i.factor), rejectedQty: 0, rejectReason: '' })) });
+  const newPurchase = () => ({ kind: 'directBill', orderNo: '', purchaseOrderId: null, order: null, supplierId: '', supplierBillNo: '', lines: [], freightAmount: '' });
+  const openOrderInPurchase = async (no) => {
+    setMsg(null);
+    setModalError('');
+    try {
+      const { data } = await erp.get(`/purchase/orders/lookup/${encodeURIComponent(no.trim())}`);
+      setModal({ ...newPurchase(), orderNo: data.docNo, purchaseOrderId: data.id, order: data, supplierId: data.supplierId, lines: data.Items.filter(i => Number(i.qty) > 0).map(orderLine) });
+    } catch (e) {
+      if (modal) setModalError(errMsg(e)); else setMsg({ type: 'error', text: errMsg(e) });
+    }
   };
+  const canSetPrices = can('price.manage');
 
   return (
-    <Page title="Purchases" subtitle="Order from suppliers, receive goods, enter bills and pay. Freight goes to expenses, not item cost."
+    <Page title="Purchases" subtitle="Purchase orders, purchases (stock in), returns to suppliers and the supplier list. Supplier payments are in Cash & expenses."
       actions={<NeedWarehouse>
-        {tab === 'suppliers' && can('supplier.manage') && <ExcelButtons name="suppliers" headers={['name', 'contactPerson', 'phone', 'email', 'city', 'address', 'taxNo', 'paymentTermsDays', 'openingBalance']}
-          example={['Pak PVC Industries', 'Mr. Aslam', '042-35111222', '', 'Lahore', '', '', 30, 0]}
-          rows={suppliers.data} importUrl="/parties/suppliers/import" onDone={(r) => { setMsg({ type: r.errors.length ? 'warn' : 'success', text: `Imported: ${r.created} new, ${r.updated} updated. ${r.errors.map(e => `Row ${e.row}: ${e.message}`).join(' · ')}` }); suppliers.reload(); }} />}
-        {tab === 'suppliers' && can('supplier.manage') && <Button onClick={() => setModal({ kind: 'supplier', name: '', phone: '', city: '', paymentTermsDays: 0, openingBalance: '' })}><Plus size={15} /> Supplier</Button>}
-        {tab === 'orders' && can('po.create') && <Button onClick={() => setModal({ kind: 'po', supplierId: '', deliveryWarehouseId: warehouseId, lines: [], notes: '' })}><Plus size={15} /> Purchase order</Button>}
-        {tab === 'bills' && can('pbill.create') && <Button onClick={() => setModal({ kind: 'directBill', supplierId: '', supplierBillNo: '', lines: [], freightAmount: '' })}><Plus size={15} /> Direct purchase</Button>}
-        {tab === 'returns' && can('preturn.create') && <Button onClick={() => setModal({ kind: 'return', supplierId: '', reason: '', lines: [] })}><Plus size={15} /> Purchase return</Button>}
-        {tab === 'payments' && can('spay.create') && <Button onClick={() => setModal({ kind: 'payment', supplierId: '', amount: '', method: 'cash', cashAccountId: '', alloc: {} })}><Plus size={15} /> Pay supplier</Button>}
+        {tab === 'suppliers' && <DataTools name="suppliers" title="Suppliers" columns={SUPPLIER_COLUMNS} examples={SUPPLIER_EXAMPLES} exportColumns={SUPPLIER_EXPORT}
+          canImport={can('supplier.manage')} importUrl="/parties/suppliers/import"
+          guide={'Enter one row per supplier on the "Suppliers" sheet. Keep the column names in row 1.'}
+          exportRows={() => erp.get('/parties/suppliers').then(r => r.data)} onImported={() => suppliers.reload()} />}
+        {tab === 'bills' && <DataTools name="purchases" title="Purchases" columns={PURCHASE_COLUMNS} examples={PURCHASE_EXAMPLES} exportColumns={PURCHASE_EXPORT}
+          canImport={can('pbill.create') && can('grn.create')} importUrl="/purchase/bills/import"
+          guide={`Enter one row per item line on the "Purchases" sheet. Rows with the same supplier and supplier bill no. become one purchase. Stock is added to the branch selected at the time of import${warehouseName ? ` (now: ${warehouseName})` : ''}, and the bill amount is added to the supplier's account.`}
+          exportRows={() => erp.get('/purchase/bills', { limit: 1000 }).then(r => purchaseExportRows(r.data))} onImported={() => { bills.reload(); suppliers.reload(); }} />}
+        {tab === 'suppliers' && can('supplier.manage') && <Button data-testid="add-supplier" onClick={() => open({ kind: 'supplier', name: '' })}><Plus size={15} /> Supplier</Button>}
+        {tab === 'orders' && can('po.create') && <Button data-testid="new-po" onClick={() => navigate('/purchases/orders/new')}><Plus size={15} /> Purchase order</Button>}
+        {tab === 'bills' && can('pbill.create') && <Button onClick={() => open(newPurchase())}><Plus size={15} /> New purchase</Button>}
+        {tab === 'returns' && can('preturn.create') && <Button onClick={() => open({ kind: 'return', supplierId: '', reason: '', lines: [] })}><Plus size={15} /> Purchase return</Button>}
       </NeedWarehouse>}>
-      <Tabs value={tab} onChange={setTab} tabs={[
-        { key: 'orders', label: 'Purchase orders' }, { key: 'grns', label: 'Goods received' }, { key: 'bills', label: 'Bills' },
-        { key: 'returns', label: 'Returns' }, { key: 'payments', label: 'Payments', show: can('spay.create') }, { key: 'suppliers', label: 'Suppliers', show: can('supplier.view') },
+      <Tabs value={tab} onChange={t => { setTab(t); setMsg(null); }} tabs={[
+        { key: 'orders', label: 'Purchase orders' }, { key: 'bills', label: 'Purchases' },
+        { key: 'returns', label: 'Returns' }, { key: 'suppliers', label: 'Suppliers', show: can('supplier.view') },
       ]} />
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
 
-      {tab === 'suppliers' && <Table rows={suppliers.data || []} onRow={s => setLedger(s)} columns={[
-        { label: 'Code', key: 'code' }, { label: 'Name', render: r => <b>{r.name}</b> }, { label: 'Phone', key: 'phone' }, { label: 'City', key: 'city' },
-        { label: 'Terms', render: r => `${r.paymentTermsDays || 0} days` }, { label: 'We owe', align: 'right', render: r => <b>{money(r.balance)}</b> },
+      {tab === 'suppliers' && <Table rows={suppliers.data || []} onRow={s => setLedger(s)} empty={suppliers.loading ? 'Loading...' : 'No suppliers yet. Add one with the "Supplier" button.'} columns={[
+        { label: 'Code', key: 'code' }, { label: 'Name', render: r => <b>{r.name}</b> }, { label: 'Contact person', key: 'contactPerson' }, { label: 'Phone', key: 'phone' }, { label: 'City', key: 'city' },
+        { label: 'We owe', align: 'right', render: r => <b>{money(r.balance)}</b> },
       ]} />}
 
-      {tab === 'orders' && <Table rows={orders.data || []} columns={[
-        { label: 'PO', key: 'docNo' }, { label: 'Date', render: r => dateFmt(r.orderDate) }, { label: 'Supplier', render: r => r.Supplier?.name },
-        { label: 'Deliver to', render: r => r.DeliveryWarehouse?.code }, { label: 'Total', align: 'right', render: r => money(r.grandTotal) },
+      {tab === 'orders' && <Table rows={orders.data || []} empty={orders.loading ? 'Loading...' : 'No purchase orders yet'} columns={[
+        { label: 'PO', key: 'docNo' }, { label: 'Date & time', render: r => dateTimeFmt(r.orderDate) }, { label: 'Supplier', render: r => r.Supplier?.name },
+        { label: 'Deliver to', render: r => r.DeliveryWarehouse?.code }, { label: 'Value', align: 'right', render: r => money(r.grandTotal) },
         { label: 'Status', render: r => <Status value={r.status} /> },
         { label: '', render: r => (
           <div style={{ display: 'flex', gap: 6 }}>
-            {can('grn.create') && ['approved', 'partially_received'].includes(r.status) && r.deliveryWarehouseId === warehouseId && <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => openReceive(r)}>Receive</Button>}
+            <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => printPage(`/print/po/${r.id}`)}>Print</Button>
+            {can('po.create') && r.status !== 'cancelled' && <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => navigate(`/purchases/orders/${r.id}`)}>Edit</Button>}
+            {can('pbill.create') && can('grn.create') && r.status !== 'cancelled' && r.deliveryWarehouseId === warehouseId && <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => openOrderInPurchase(r.docNo)}>Purchase</Button>}
             {can('po.cancel') && ['draft', 'pending_approval', 'approved'].includes(r.status) && <Button variant="danger" style={{ padding: '5px 10px' }} onClick={() => run(() => erp.post(`/purchase/orders/${r.id}/cancel`, { reason: 'cancelled' }), 'Order cancelled')}>Cancel</Button>}
           </div>
         ) },
       ]} />}
 
-      {tab === 'grns' && <Table rows={grns.data || []} columns={[
-        { label: 'GRN', key: 'docNo' }, { label: 'Date', render: r => dateFmt(r.receivedAt) }, { label: 'Supplier', render: r => r.Supplier?.name },
-        { label: 'Items', wrap: true, render: r => r.Items.map(i => `${i.ProductVariant?.Product?.name} ${i.ProductVariant?.sizeLabel}: ${qtyFmt(i.acceptedQty)} ${i.Unit?.code}${Number(i.rejectedQty) ? ` (rejected ${qtyFmt(i.rejectedQty)})` : ''}`).join(', ') },
-        { label: 'Freight', align: 'right', render: r => money(Number(r.freightAmount) + Number(r.labourAmount)) },
-        { label: 'Status', render: r => <><Status value={r.status} /> {r.billed && <Status value="invoiced" />}</> },
-        { label: '', render: r => r.status === 'draft' && can('grn.approve') && <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => run(() => erp.post(`/purchase/grns/${r.id}/approve`), 'Receipt approved, stock added')}>Approve</Button> },
+      {tab === 'bills' && <Table rows={bills.data || []} empty={bills.loading ? 'Loading...' : 'No purchases yet'} columns={[
+        { label: 'Purchase no.', key: 'docNo' }, { label: 'From order', render: r => r.Order?.docNo || '' }, { label: 'Supplier bill', key: 'supplierBillNo' }, { label: 'Date & time', render: r => dateTimeFmt(r.billDate) }, { label: 'Supplier', render: r => r.Supplier?.name },
+        { label: 'Items', wrap: true, render: r => (r.Items || []).map(i => `${i.ProductVariant?.Product?.name || ''} ${i.ProductVariant?.sizeLabel || ''}: ${qtyFmt(i.qty)}${Number(i.bonusQty) ? ` + ${qtyFmt(i.bonusQty)} bonus` : ''} ${i.Unit?.code || ''}`).join(', ') },
+        { label: 'Total', align: 'right', render: r => money(r.grandTotal) },
+        { label: 'Status', render: r => <Status value={r.status} /> },
       ]} />}
 
-      {tab === 'bills' && (
-        <>
-          {can('pbill.create') && (grns.data || []).some(g => g.status === 'approved' && !g.billed) && (
-            <div style={{ marginBottom: 12 }}>
-              <Button variant="theme" onClick={() => setModal({ kind: 'bill', supplierId: '', supplierBillNo: '', grnIds: [], taxPercent: '' })}>Enter bill for received goods</Button>
-            </div>
-          )}
-          <Table rows={bills.data || []} columns={[
-            { label: 'Bill', key: 'docNo' }, { label: 'Supplier bill', key: 'supplierBillNo' }, { label: 'Date', render: r => dateFmt(r.billDate) }, { label: 'Supplier', render: r => r.Supplier?.name },
-            { label: 'Total', align: 'right', render: r => money(r.grandTotal) }, { label: 'Due', align: 'right', render: r => money(r.dueAmount) },
-            { label: 'Match', render: r => <Status value={r.matchStatus === 'matched' ? 'approved' : r.matchStatus} /> }, { label: 'Status', render: r => <><Status value={r.status} /> <Status value={r.paymentStatus} /></> },
-          ]} />
-        </>
-      )}
-
-      {tab === 'returns' && <Table rows={returns.data || []} columns={[
-        { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateFmt(r.returnDate) }, { label: 'Supplier', render: r => r.Supplier?.name }, { label: 'Reason', key: 'reason' },
+      {tab === 'returns' && <Table rows={returns.data || []} empty={returns.loading ? 'Loading...' : 'No purchase returns yet'} columns={[
+        { label: 'No.', key: 'docNo' }, { label: 'Date & time', render: r => dateTimeFmt(r.returnDate) }, { label: 'Supplier', render: r => r.Supplier?.name }, { label: 'Reason', key: 'reason' },
         { label: 'Amount', align: 'right', render: r => money(r.totalAmount) }, { label: 'Status', render: r => <Status value={r.status} /> },
       ]} />}
 
-      {tab === 'payments' && <Table rows={payments.data || []} columns={[
-        { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateFmt(r.paidAt) }, { label: 'Supplier', render: r => r.Supplier?.name }, { label: 'Method', key: 'method' },
-        { label: 'Amount', align: 'right', render: r => money(r.amount) }, { label: 'Bills', wrap: true, render: r => r.Allocations.map(a => `${a.PurchaseBill?.docNo}: ${money(a.amount)}`).join(', ') },
-        { label: 'Status', render: r => <Status value={r.status} /> },
-        { label: '', render: r => r.status === 'draft' && can('spay.post') && <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => run(() => erp.post(`/purchase/payments/${r.id}/post`), 'Payment posted')}>Post</Button> },
-      ]} />}
-
-      {/* ---------- modals ---------- */}
-      <Modal open={modal?.kind === 'supplier'} onClose={() => setModal(null)} title="Add supplier" width={520}>
+      {/* ---------- windows ---------- */}
+      <Modal open={modal?.kind === 'supplier'} onClose={() => setModal(null)} title="Add supplier" width={560}>
         {modal?.kind === 'supplier' && (
-          <form onSubmit={e => { e.preventDefault(); run(() => erp.post('/parties/suppliers', modal), 'Supplier added'); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {['name', 'contactPerson', 'phone', 'email', 'city', 'address', 'taxNo'].map(f => (
-              <Field key={f} label={f.replace(/([A-Z])/g, ' $1')}><input required={f === 'name'} style={inputStyle} value={modal[f] || ''} onChange={e => setModal({ ...modal, [f]: e.target.value })} /></Field>
-            ))}
+          <form onSubmit={e => { e.preventDefault(); run(() => erp.post('/parties/suppliers', Object.fromEntries(SUPPLIER_FIELDS.map(([f]) => [f, modal[f] || undefined]))), 'Supplier added'); }} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ModalError />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <Field label="Payment terms (days)"><input type="number" style={inputStyle} value={modal.paymentTermsDays} onChange={e => setModal({ ...modal, paymentTermsDays: e.target.value })} /></Field>
-              <Field label="Opening balance (we owe)"><input type="number" style={inputStyle} value={modal.openingBalance} onChange={e => setModal({ ...modal, openingBalance: e.target.value })} /></Field>
+              {SUPPLIER_FIELDS.map(([f, label]) => (
+                <div key={f} style={f === 'name' || f === 'address' ? { gridColumn: '1 / -1' } : undefined}>
+                  <Field label={label}><input aria-label={label} required={f === 'name'} type={f === 'email' ? 'email' : 'text'} style={inputStyle} value={modal[f] || ''} onChange={e => setModal({ ...modal, [f]: e.target.value })} /></Field>
+                </div>
+              ))}
             </div>
-            <Button type="submit">Save</Button>
+            <Button type="submit">Save supplier</Button>
           </form>
         )}
       </Modal>
 
-      <Modal open={modal?.kind === 'po'} onClose={() => setModal(null)} title="New purchase order" width={980}>
-        {modal?.kind === 'po' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-              <Field label="Supplier">{supplierSelect(modal.supplierId, v => setModal({ ...modal, supplierId: v }))}</Field>
-              <Field label="Deliver to" hint="Head office can buy for a branch">
-                <select style={inputStyle} value={modal.deliveryWarehouseId} onChange={e => setModal({ ...modal, deliveryWarehouseId: e.target.value })}>
-                  {(access.warehouses || []).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Expected date"><input type="date" style={inputStyle} value={modal.expectedDate || ''} onChange={e => setModal({ ...modal, expectedDate: e.target.value })} /></Field>
-            </div>
-            <LineEditor lines={modal.lines} onChange={lines => setModal({ ...modal, lines })} showDiscount showTax />
-            <Field label="Notes"><input style={inputStyle} value={modal.notes} onChange={e => setModal({ ...modal, notes: e.target.value })} /></Field>
-            <Button disabled={!modal.supplierId || !modal.lines.length} onClick={() => run(() => erp.post('/purchase/orders', { ...modal, items: linesPayload(modal.lines) }), 'Purchase order saved')}>Save order</Button>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={modal?.kind === 'grn'} onClose={() => setModal(null)} title={`Receive goods · ${modal?.po?.docNo || ''}`} width={900}>
-        {modal?.kind === 'grn' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <table style={{ width: '100%', fontSize: 13 }}>
-              <thead><tr style={{ color: 'var(--text-muted)', textAlign: 'left' }}><th>Item</th><th>Left on order</th><th>Received</th><th>Rejected</th><th>Reason</th></tr></thead>
-              <tbody>{modal.lines.map((l, i) => (
-                <tr key={l.id}>
-                  <td style={{ fontWeight: 700 }}>{l.name}</td><td>{qtyFmt(l.left)} {l.unit}</td>
-                  <td><input type="number" min="0" style={{ ...inputStyle, width: 90, padding: 7 }} value={l.receivedQty} onChange={e => setModal({ ...modal, lines: modal.lines.map((x, j) => (j === i ? { ...x, receivedQty: e.target.value } : x)) })} /></td>
-                  <td><input type="number" min="0" style={{ ...inputStyle, width: 80, padding: 7 }} value={l.rejectedQty} onChange={e => setModal({ ...modal, lines: modal.lines.map((x, j) => (j === i ? { ...x, rejectedQty: e.target.value } : x)) })} /></td>
-                  <td><input style={{ ...inputStyle, padding: 7 }} value={l.rejectReason} onChange={e => setModal({ ...modal, lines: modal.lines.map((x, j) => (j === i ? { ...x, rejectReason: e.target.value } : x)) })} /></td>
-                </tr>
-              ))}</tbody>
-            </table>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12 }}>
-              <Field label="Supplier challan no."><input style={inputStyle} value={modal.supplierChallanNo} onChange={e => setModal({ ...modal, supplierChallanNo: e.target.value })} /></Field>
-              <Field label="Vehicle no."><input style={inputStyle} value={modal.vehicleNo} onChange={e => setModal({ ...modal, vehicleNo: e.target.value })} /></Field>
-              <Field label="Freight (expense)"><input type="number" style={inputStyle} value={modal.freightAmount} onChange={e => setModal({ ...modal, freightAmount: e.target.value })} /></Field>
-              <Field label="Labour (expense)"><input type="number" style={inputStyle} value={modal.labourAmount} onChange={e => setModal({ ...modal, labourAmount: e.target.value })} /></Field>
-            </div>
-            <Button onClick={() => run(() => erp.post('/purchase/grns', { purchaseOrderId: modal.po.id, supplierChallanNo: modal.supplierChallanNo, vehicleNo: modal.vehicleNo,
-              freightAmount: Number(modal.freightAmount || 0), labourAmount: Number(modal.labourAmount || 0),
-              items: modal.lines.map(l => ({ purchaseOrderItemId: l.id, receivedQty: Number(l.receivedQty), rejectedQty: Number(l.rejectedQty || 0), rejectReason: l.rejectReason })) }), 'Goods received')}>Save receipt</Button>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={modal?.kind === 'bill'} onClose={() => setModal(null)} title="Enter supplier bill" width={720}>
-        {modal?.kind === 'bill' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-              <Field label="Supplier">{supplierSelect(modal.supplierId, v => setModal({ ...modal, supplierId: v, grnIds: [] }))}</Field>
-              <Field label="Supplier bill no."><input style={inputStyle} value={modal.supplierBillNo} onChange={e => setModal({ ...modal, supplierBillNo: e.target.value })} /></Field>
-              <Field label="Tax % on bill"><input type="number" style={inputStyle} value={modal.taxPercent} onChange={e => setModal({ ...modal, taxPercent: e.target.value })} /></Field>
-            </div>
-            <Field as="div" label="Goods receipts to bill">
-              {(grns.data || []).filter(g => g.status === 'approved' && !g.billed && g.supplierId === modal.supplierId).map(g => (
-                <label key={g.id} style={{ display: 'flex', gap: 8, padding: 4, fontWeight: 600 }}>
-                  <input type="checkbox" checked={modal.grnIds.includes(g.id)} onChange={e => setModal({ ...modal, grnIds: e.target.checked ? [...modal.grnIds, g.id] : modal.grnIds.filter(x => x !== g.id) })} />
-                  {g.docNo} · {dateFmt(g.receivedAt)}
-                </label>
-              ))}
-            </Field>
-            <Button disabled={!modal.grnIds.length} onClick={() => run(() => erp.post('/purchase/bills', { ...modal, taxPercent: Number(modal.taxPercent || 0) }), 'Bill saved')}>Save bill</Button>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={modal?.kind === 'directBill'} onClose={() => setModal(null)} title="Direct purchase (receive + bill now)" width={980}>
+      <Modal open={modal?.kind === 'directBill'} onClose={() => setModal(null)} title="New purchase" width={1180}>
         {modal?.kind === 'directBill' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ModalError />
+            <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+              <div style={{ flex: 1 }}><Field label="Order no. (optional)"><input aria-label="Order no" style={inputStyle} value={modal.orderNo} onChange={e => setModal({ ...modal, orderNo: e.target.value })} onKeyDown={e => { if (e.key === 'Enter' && modal.orderNo.trim()) { e.preventDefault(); openOrderInPurchase(modal.orderNo); } }} /></Field></div>
+              <Button variant="ghost" disabled={!modal.orderNo.trim()} onClick={() => openOrderInPurchase(modal.orderNo)}>Open order</Button>
+            </div>
+            {modal.order && <Notice type="info">Opened from order {modal.order.docNo}. Change anything to match what really came. Saving makes a new purchase number.{modal.order.purchases.length > 0 && ` Already used in: ${modal.order.purchases.map(p => p.docNo).join(', ')}.`}</Notice>}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
               <Field label="Supplier">{supplierSelect(modal.supplierId, v => setModal({ ...modal, supplierId: v }))}</Field>
               <Field label="Supplier bill no."><input style={inputStyle} value={modal.supplierBillNo} onChange={e => setModal({ ...modal, supplierBillNo: e.target.value })} /></Field>
               <Field label="Freight (expense)"><input type="number" style={inputStyle} value={modal.freightAmount} onChange={e => setModal({ ...modal, freightAmount: e.target.value })} /></Field>
             </div>
-            <LineEditor lines={modal.lines} onChange={lines => setModal({ ...modal, lines })} showDiscount showTax />
-            <Button disabled={!modal.supplierId || !modal.lines.length} onClick={() => run(() => erp.post('/purchase/bills', { supplierId: modal.supplierId, supplierBillNo: modal.supplierBillNo, direct: true,
+            <LineEditor lines={modal.lines} onChange={lines => { setModalError(''); setModal({ ...modal, lines }); }} showDiscount showTax showBonus salePrices={canSetPrices} />
+            <Button disabled={!modal.supplierId || !modal.lines.length} onClick={() => run(() => erp.post('/purchase/bills', { supplierId: modal.supplierId, supplierBillNo: modal.supplierBillNo, direct: true, purchaseOrderId: modal.purchaseOrderId || undefined,
               freightAmount: Number(modal.freightAmount || 0), items: linesPayload(modal.lines) }), 'Purchase saved, stock added')}>Save purchase</Button>
           </div>
         )}
@@ -211,38 +181,13 @@ const Purchases = () => {
       <Modal open={modal?.kind === 'return'} onClose={() => setModal(null)} title="Return goods to supplier" width={900}>
         {modal?.kind === 'return' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <ModalError />
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 12 }}>
               <Field label="Supplier">{supplierSelect(modal.supplierId, v => setModal({ ...modal, supplierId: v }))}</Field>
               <Field label="Reason"><input style={inputStyle} value={modal.reason} onChange={e => setModal({ ...modal, reason: e.target.value })} /></Field>
             </div>
-            <LineEditor lines={modal.lines} onChange={lines => setModal({ ...modal, lines })} />
+            <LineEditor lines={modal.lines} onChange={lines => { setModalError(''); setModal({ ...modal, lines }); }} />
             <Button disabled={!modal.supplierId || !modal.lines.length} onClick={() => run(() => erp.post('/purchase/returns', { ...modal, items: linesPayload(modal.lines) }), 'Return saved; gate pass issued')}>Save return</Button>
-          </div>
-        )}
-      </Modal>
-
-      <Modal open={modal?.kind === 'payment'} onClose={() => setModal(null)} title="Pay supplier" width={720}>
-        {modal?.kind === 'payment' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 12 }}>
-              <Field label="Supplier">{supplierSelect(modal.supplierId, v => setModal({ ...modal, supplierId: v, alloc: {} }))}</Field>
-              <Field label="Amount"><input type="number" style={inputStyle} value={modal.amount} onChange={e => setModal({ ...modal, amount: e.target.value })} /></Field>
-              <Field label="Method"><select style={inputStyle} value={modal.method} onChange={e => setModal({ ...modal, method: e.target.value })}>{['cash', 'bank', 'cheque', 'online'].map(m => <option key={m}>{m}</option>)}</select></Field>
-              <Field label="From account"><select style={inputStyle} value={modal.cashAccountId} onChange={e => setModal({ ...modal, cashAccountId: e.target.value })}>
-                <option value="">Cash in hand</option>{(accounts.data || []).filter(a => a.warehouseId === warehouseId).map(a => <option key={a.id} value={a.id}>{a.name}</option>)}</select></Field>
-            </div>
-            <Field as="div" label="Against bills">
-              {(bills.data || []).filter(b => b.supplierId === modal.supplierId && b.status === 'posted' && Number(b.dueAmount) > 0).map(b => (
-                <div key={b.id} style={{ display: 'flex', gap: 10, alignItems: 'center', padding: 4 }}>
-                  <span style={{ width: 260 }}>{b.docNo} ({b.supplierBillNo}) due {money(b.dueAmount)}</span>
-                  <input type="number" style={{ ...inputStyle, width: 140, padding: 7 }} value={modal.alloc[b.id] || ''} onChange={e => setModal({ ...modal, alloc: { ...modal.alloc, [b.id]: e.target.value } })} />
-                </div>
-              ))}
-            </Field>
-            <Button disabled={!modal.supplierId || !(Number(modal.amount) > 0)} onClick={() => run(() => erp.post('/purchase/payments', {
-              supplierId: modal.supplierId, amount: Number(modal.amount), method: modal.method, cashAccountId: modal.cashAccountId || undefined,
-              allocations: Object.entries(modal.alloc).filter(([, v]) => Number(v) > 0).map(([purchaseBillId, amount]) => ({ purchaseBillId, amount: Number(amount) })),
-            }), 'Payment saved')}>Save payment</Button>
           </div>
         )}
       </Modal>

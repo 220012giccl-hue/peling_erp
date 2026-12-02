@@ -4,7 +4,7 @@ import { KeyRound } from 'lucide-react';
 import { authAPI } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { getDefaultRoute } from '../utils/routing';
-import { Button, Field, Notice, inputStyle, errMsg } from '../components/ui';
+import { Button, Field, Notice, PasswordInput, errMsg } from '../components/ui';
 
 const ChangePassword = () => {
   const { user, updateUser, logout, refreshAccess } = useAuth();
@@ -13,6 +13,22 @@ const ChangePassword = () => {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const forced = !!user?.mustChangePassword;
+
+  // Changing the password is offered, not forced: keep the current one and go on.
+  const skip = async () => {
+    setError('');
+    setSaving(true);
+    try {
+      await authAPI.skipPasswordChange();
+      updateUser({ ...user, mustChangePassword: false });
+      await refreshAccess();
+      navigate(getDefaultRoute(user?.role), { replace: true });
+    } catch (err) {
+      setError(errMsg(err, 'Could not continue'));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -43,23 +59,24 @@ const ChangePassword = () => {
             <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>{user?.name}</div>
           </div>
         </div>
-        {forced && <Notice type="warn">Your password was set by an administrator. Choose your own password to continue.</Notice>}
+        {forced && <Notice type="info">Your password was set by someone else. We recommend choosing your own password now, or you can skip this for now.</Notice>}
         {error && <Notice type="error">{error}</Notice>}
         <Field label={forced ? 'Temporary password' : 'Current password'}>
-          <input type="password" required autoComplete="current-password" style={inputStyle}
+          <PasswordInput required autoComplete="current-password" data-testid="cp-current"
             value={form.currentPassword} onChange={e => setForm({ ...form, currentPassword: e.target.value })} />
         </Field>
         <Field label="New password" hint="At least 8 characters, with letters and numbers">
-          <input type="password" required autoComplete="new-password" style={inputStyle}
+          <PasswordInput required autoComplete="new-password" data-testid="cp-new"
             value={form.newPassword} onChange={e => setForm({ ...form, newPassword: e.target.value })} />
         </Field>
         <Field label="Confirm new password">
-          <input type="password" required autoComplete="new-password" style={inputStyle}
+          <PasswordInput required autoComplete="new-password" data-testid="cp-confirm"
             value={form.confirm} onChange={e => setForm({ ...form, confirm: e.target.value })} />
         </Field>
         <Button type="submit" disabled={saving} style={{ justifyContent: 'center', padding: 14 }}>
           {saving ? 'Saving...' : 'Save password'}
         </Button>
+        {forced && <Button type="button" variant="ghost" data-testid="cp-skip" disabled={saving} onClick={skip} style={{ justifyContent: 'center' }}>Skip for now</Button>}
         <Button type="button" variant="ghost" onClick={logout} style={{ justifyContent: 'center' }}>Sign out</Button>
       </form>
     </div>

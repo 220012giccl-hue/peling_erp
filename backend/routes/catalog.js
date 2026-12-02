@@ -12,6 +12,7 @@ const catalogService = require('../services/catalogService');
 const pricingService = require('../services/pricingService');
 const auditService = require('../services/auditService');
 const { handle, tx, fail, protect, writeWarehouse } = require('../utils/http');
+const { isDryRun, runUnit, importRows, text, num } = require('../utils/importRun');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
@@ -195,21 +196,34 @@ router.get('/price-differences', permit('price.view'), handle(async () => {
 // { itemName, itemType, category, design, colour, length, lengthUnit, width, widthUnit, thicknessMm, sku, barcode,
 //   packUnit, pcsPerPack, retailPiece, retailPack, wholesalePack, wholesalePiece, purchasePrice, minStock,
 //   openingStock: { <warehouseCode>: pcs } }
+// body.dryRun = true checks every row and saves nothing.
+const ITEM_NUMBERS = [['length', 'Length'], ['width', 'Width'], ['thicknessMm', 'Thickness mm'], ['pcsPerPack', 'Pcs per pack'],
+  ['retailPiece', 'Retail piece'], ['retailPack', 'Retail pack'], ['wholesalePack', 'Wholesale pack'], ['wholesalePiece', 'Wholesale piece'],
+  ['purchasePrice', 'Purchase price'], ['minStock', 'Min stock']];
 router.post('/products/import', permit('product.import'), handle(async (req) => {
-  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
-  if (!rows.length) throw fail('No rows to import');
-  if (rows.length > 2000) throw fail('Import at most 2000 rows at a time');
+  const dryRun = isDryRun(req);
+  const rows = importRows(req);
   const errors = [];
+  const results = [];
   const groups = new Map();
-  rows.forEach((r, i) => {
-    if (!r.itemName) errors.push({ row: i + 2, message: 'Item name is missing' });
-    else {
-      const key = String(r.itemName).trim().toLowerCase();
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push({ ...r, _row: i + 2 });
+  const badRows = new Set();
+  rows.forEach((r) => {
+    const problems = [];
+    for (const [k, label] of ITEM_NUMBERS) { const n = num(r[k], label); if (n.error) problems.push(n.error); }
+    for (const [code, pcs] of Object.entries(r.openingStock || {})) { const n = num(pcs, `Stock ${code}`); if (n.error) problems.push(n.error); }
+    for (const k of ['lengthUnit', 'widthUnit']) {
+      if (text(r[k]) && !['mm', 'cm', 'in', 'ft', 'm'].includes(text(r[k]).toLowerCase())) problems.push(`${k === 'lengthUnit' ? 'Length unit' : 'Width unit'} must be ft, in, mm, cm or m`);
+      else if (text(r[k])) r[k] = text(r[k]).toLowerCase();
     }
+    if (r.itemType && !['paneling', 'hardware'].includes(text(r.itemType).toLowerCase())) problems.push('Item type must be paneling or hardware');
+    else if (r.itemType) r.itemType = text(r.itemType).toLowerCase();
+    if (!text(r.itemName)) problems.unshift('Item name is missing');
+    if (problems.length) { errors.push({ row: r._row, label: text(r.itemName), message: problems.join('. ') }); badRows.add(r._row); }
+    if (!text(r.itemName)) return;
+    const key = text(r.itemName).toLowerCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
   });
-  if (errors.length) return { created: 0, updated: 0, errors };
 
   const warehouses = await Warehouse.findAll();
   const byCode = Object.fromEntries(warehouses.map(w => [w.code.toUpperCase(), w]));
@@ -220,8 +234,16 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
 
   for (const [, group] of groups) {
     const first = group[0];
+    const groupRows = group.map(g => g._row);
+    if (groupRows.some(n => badRows.has(n))) {
+      const good = groupRows.filter(n => !badRows.has(n));
+      if (good.length) errors.push({ row: good[0], rows: good, label: first.itemName, message: 'Not imported, because another row of the same item has an error' });
+      continue;
+    }
+    const catCount = categories.length; // a category made inside a rolled-back unit must not be reused
     try {
-      await tx(async (t) => {
+      const notesBefore = notes.length;
+      const action = await runUnit(dryRun, async (t) => {
         let category = categories.find(c => c.name.toLowerCase() === String(first.category || '').trim().toLowerCase());
         if (!category && first.category) {
           category = await Category.create({ name: String(first.category).trim(), itemType: first.itemType || 'paneling', storeType: 'department' }, { transaction: t });
@@ -244,7 +266,8 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
             _opening: r.openingStock || {}, _cost: Number(r.purchasePrice || 0), // purchase price per piece
           };
         });
-        // Existing item (same name/code): update prices, min stock and sizes; opening stock only for NEW sizes.
+        // Existing item (same name/code): update prices, min stock and sizes. Opening stock goes to new sizes, and to
+        // an existing size only in a warehouse where it has no stock yet (export zero-stock items, fill, import back).
         const existing = await Product.findOne({ where: { code: catalogService.productCode(String(first.itemName).trim()) }, include: [{ model: ProductVariant, as: 'Variants' }], transaction: t });
         const isNewSize = variants.map(() => true);
         let product;
@@ -262,8 +285,17 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
           product = await catalogService.updateProduct(existing.id, {
             itemType: first.itemType || existing.itemType, categoryId: category?.id || existing.categoryId, designName: first.design || existing.designName, colour: first.colour || existing.colour, variants,
           }, req.user.id, t);
-          const skipped = variants.filter((v, i) => !isNewSize[i] && Object.values(v._opening).some(n => Number(n) > 0)).length;
-          if (skipped) notes.push(`${first.itemName}: opening stock ignored for ${skipped} existing size(s) — use a stock adjustment to change stock`);
+          let skipped = 0;
+          for (const [i, v] of variants.entries()) {
+            if (isNewSize[i]) continue;
+            for (const [code, pcs] of Object.entries(v._opening)) {
+              if (!(Number(pcs) > 0)) continue;
+              const w = byCode[String(code).toUpperCase()];
+              const st = w ? await WarehouseStock.findOne({ where: { warehouseId: w.id, variantId: v.id }, transaction: t }) : null;
+              if (st && Number(st.qty) !== 0) { delete v._opening[code]; skipped += 1; }
+            }
+          }
+          if (skipped) notes.push(`${first.itemName}: stock ignored for ${skipped} size/warehouse(s) that already have stock — use a stock adjustment to change it`);
         } else {
           product = await catalogService.createProduct({
             name: String(first.itemName).trim(), itemType: first.itemType || 'paneling', categoryId: category?.id,
@@ -272,10 +304,10 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
         }
         const all = await ProductVariant.findAll({ where: { productId: product.id }, transaction: t });
         const saved = variants.map(v => all.find(x => (v.id && x.id === v.id) || x.sizeLabel === catalogService.sizeLabel(v)));
-        // Opening stock per warehouse code (new sizes only)
+        // Opening stock per warehouse code (new sizes, and existing sizes with no stock there)
         const perWh = {};
         variants.forEach((v, i) => {
-          if (!isNewSize[i] || !saved[i]) return;
+          if (!saved[i]) return;
           for (const [code, pcs] of Object.entries(v._opening)) {
             const w = byCode[String(code).toUpperCase()];
             if (!w) throw fail(`Row ${group[i]._row}: unknown warehouse code ${code}`);
@@ -284,13 +316,21 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
           }
         });
         for (const [wid, lines] of Object.entries(perWh)) await catalogService.postOpeningStock(wid, lines, req.user.id, t);
-        if (existing) updated += 1; else created += 1;
+        return existing ? 'update' : 'create';
       });
+      if (dryRun) categories.length = catCount;
+      if (action === 'update') updated += 1; else created += 1;
+      const stockPcs = group.reduce((sum, r) => sum + Object.values(r.openingStock || {}).reduce((a, b) => a + (Number(b) || 0), 0), 0);
+      results.push({ rows: groupRows, action, label: text(first.itemName),
+        detail: [`${group.length} size(s)`, stockPcs ? `stock in file ${stockPcs} pcs` : '', notes.length > notesBefore ? 'see notes' : ''].filter(Boolean).join(' · ') });
     } catch (err) {
-      errors.push({ row: first._row, item: first.itemName, message: err.message });
+      categories.length = catCount;
+      errors.push({ row: first._row, rows: groupRows, label: first.itemName, message: err.message });
     }
   }
-  return { created, updated, notes, errors };
+  errors.sort((a, b) => a.row - b.row);
+  if (!dryRun) await auditService.log(req, { module: 'catalog', action: 'IMPORT', recordType: 'product', newValue: { file: text(req.body.fileName) || null, rows: rows.length, created, updated, errors: errors.length } });
+  return { dryRun, total: rows.length, created, updated, notes, errors, results };
 }));
 
 module.exports = router;

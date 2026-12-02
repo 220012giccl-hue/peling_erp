@@ -46,7 +46,7 @@ router.get('/audit', auth, roleCheck(['admin']), async (req, res) => {
   try {
     const { AuditLog, User } = require('../models');
     const logs = await AuditLog.findAll({
-      include: [{ model: User, attributes: ['name', 'email'] }],
+      include: [{ model: User, attributes: ['name', 'email'], ...(req.user.isOwner ? {} : { where: { isOwner: false } }) }],
       order: [['createdAt', 'DESC']],
       limit: 100
     });

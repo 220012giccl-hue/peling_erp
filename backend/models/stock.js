@@ -15,7 +15,7 @@ const WarehouseStock = define('WarehouseStock', 'warehouse_stock', {
 }, { indexes: [{ unique: true, fields: ['warehouseId', 'variantId'] }] });
 
 const MOVEMENT_TYPES = ['opening', 'grn', 'purchase_return', 'sale', 'sale_cancel', 'sale_return',
-  'transfer_out', 'transfer_in', 'transfer_loss', 'adjustment', 'stock_count'];
+  'transfer_out', 'transfer_in', 'transfer_loss', 'adjustment', 'stock_count', 'shop_delivery', 'shop_delivery_return'];
 
 const StockMovement = define('StockMovement', 'stock_movements', {
   warehouseId: T.fk(),

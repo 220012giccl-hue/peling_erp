@@ -71,6 +71,9 @@ const User = sequelize.define('User', {
   lockedUntil: { type: DataTypes.DATE, allowNull: true },
   lastLoginAt: { type: DataTypes.DATE },
   permVersion: { type: DataTypes.INTEGER, defaultValue: 1 },
+  // Forgot password: hash of the emailed one-time code and when it stops working.
+  resetCodeHash: { type: DataTypes.STRING(100), allowNull: true },
+  resetCodeExpiresAt: { type: DataTypes.DATE, allowNull: true },
   createdBy: { type: DataTypes.UUID, allowNull: true },
   updatedBy: { type: DataTypes.UUID, allowNull: true },
 }, {
@@ -84,6 +87,15 @@ const User = sequelize.define('User', {
 // Instance method to compare password
 User.prototype.comparePassword = async function(password) {
   return await bcrypt.compare(password, this.passwordHash);
+};
+
+// Never send secrets in an API answer, even when a route includes the whole user row.
+User.prototype.toJSON = function() {
+  const v = { ...this.get() };
+  delete v.passwordHash;
+  delete v.resetCodeHash;
+  delete v.resetCodeExpiresAt;
+  return v;
 };
 
 module.exports = User;

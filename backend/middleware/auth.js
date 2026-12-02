@@ -41,7 +41,7 @@ const auth = async (req, res, next) => {
     }
 
     // Until the password is changed, only the change-password and me endpoints work.
-    if (user.mustChangePassword && !/\/api\/auth\/(change-password|me|logout)/.test(req.originalUrl)) {
+    if (user.mustChangePassword && !/\/api\/auth\/(change-password|skip-password-change|me|logout)/.test(req.originalUrl)) {
       return res.status(403).json({ message: 'Please change your password first.', code: 'MUST_CHANGE_PASSWORD' });
     }
 

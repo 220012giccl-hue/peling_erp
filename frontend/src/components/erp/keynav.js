@@ -1,5 +1,5 @@
 // Excel-style keyboard entry in line tables: Enter (or ↓) moves to the same column in the
-// next row, ↑ to the previous row; on the last row Enter calls onLastRow (e.g. add a row).
+// next row, ↑ to the previous row; on the last row only Enter calls onLastRow (e.g. add a row).
 // Attach to the <table>: onKeyDown={e => tableKeyNav(e, { onLastRow })}.
 const FIELDS = 'input:not([type=checkbox]):not([disabled]), select:not([disabled])';
 
@@ -20,7 +20,8 @@ export function tableKeyNav(e, { onLastRow } = {}) {
     const fields = target.querySelectorAll(FIELDS);
     const next = fields[Math.min(col, fields.length - 1)];
     if (next) { next.focus(); if (next.select) next.select(); }
-  } else if (e.key !== 'ArrowUp' && onLastRow) {
+  } else if (e.key === 'Enter' && onLastRow) {
+    // Only Enter adds a row; the Down arrow on the last row does nothing.
     onLastRow(col);
   }
 }

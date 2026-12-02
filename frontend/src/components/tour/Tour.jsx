@@ -28,6 +28,26 @@ const visible = (el) => {
 };
 const find = (sel) => (sel ? document.querySelector(sel) : null);
 
+// On a desktop the Tour button sits in the sidebar (slot #erp-tour-slot) so it never covers a row;
+// on a phone it floats at the bottom right.
+function TourButton({ onClick }) {
+  const [slot, setSlot] = useState(null);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 1025px)');
+    const find = () => setSlot(mq.matches ? document.getElementById('erp-tour-slot') : null);
+    const raf = requestAnimationFrame(find);
+    const timer = setInterval(find, 1500);
+    mq.addEventListener('change', find);
+    return () => { cancelAnimationFrame(raf); clearInterval(timer); mq.removeEventListener('change', find); };
+  }, []);
+  const btn = (
+    <button type="button" className={`erp-tour-fab ${slot ? 'in-side' : ''}`} data-tour="tour-fab" onClick={onClick} title="Show me around this screen" aria-label="Tour">
+      <HelpCircle size={slot ? 16 : 18} /><span className="erp-tour-fab-text">Tour</span>
+    </button>
+  );
+  return slot ? createPortal(btn, slot) : btn;
+}
+
 export function TourProvider({ children }) {
   const { user, canAny } = useAuth();
   const location = useLocation();
@@ -79,9 +99,7 @@ export function TourProvider({ children }) {
     <TourCtx.Provider value={value}>
       {children}
       {def && !run && (
-        <button type="button" className="erp-tour-fab" data-tour="tour-fab" onClick={start} title="Show me around this screen">
-          <HelpCircle size={18} /> Tour
-        </button>
+        <TourButton onClick={start} />
       )}
       {run && <TourOverlay run={run} setRun={setRun} onClose={close} />}
     </TourCtx.Provider>

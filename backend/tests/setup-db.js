@@ -15,6 +15,12 @@ module.exports = async () => {
 
   const migrator = require('../db/migrator');
   await migrator.up();
-  const { sequelize } = require('../models');
+  const { sequelize, Role, Permission, RoleLimit } = require('../models');
+  // An all-branch role for tests of rules that need a top non-owner user (the real Admin works in one branch).
+  const top = await Role.create({ code: 'test_top', name: 'Test Top', rank: 90, scope: 'global', legacyRole: 'admin' });
+  await top.setPermissions(await Permission.findAll());
+  const admin = await Role.findOne({ where: { code: 'admin' } });
+  const limits = await RoleLimit.findAll({ where: { roleId: admin.id }, raw: true });
+  await RoleLimit.bulkCreate(limits.map(({ id, ...l }) => ({ ...l, roleId: top.id })));
   await sequelize.close();
 };

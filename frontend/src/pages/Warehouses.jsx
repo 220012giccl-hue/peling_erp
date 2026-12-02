@@ -4,9 +4,8 @@ import { warehousesAPI } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Page, Button, Field, Badge, Modal, Notice, inputStyle, card, errMsg } from '../components/ui';
 
-const EMPTY = { code: '', name: '', type: 'both', city: '', address: '', phone: '', isHeadOffice: false,
+const EMPTY = { code: '', name: '', type: 'warehouse', city: '', address: '', phone: '', isHeadOffice: false,
   saleRetail: true, saleWholesale: true, allowNegativeStock: false };
-const TYPE_LABEL = { warehouse: 'Store only', shop: 'Shop', both: 'Store + Shop' };
 const DOC_LABEL = { RS: 'Retail sale', WS: 'Wholesale invoice', QT: 'Quotation', SO: 'Sale order', PO: 'Purchase order', GRN: 'Goods receipt',
   PB: 'Purchase bill', PR: 'Purchase return', SR: 'Sale return', RCV: 'Customer receipt', PAY: 'Supplier payment', TRF: 'Transfer',
   GPO: 'Gate pass out', GPI: 'Gate pass in', ADJ: 'Adjustment', CNT: 'Stock count', EXP: 'Expense' };
@@ -84,7 +83,6 @@ const Warehouses = () => {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' }}>
                 {w.isHeadOffice && <Badge bg="#fef3c7" color="#b45309">Head office</Badge>}
-                <Badge>{TYPE_LABEL[w.type]}</Badge>
                 {!w.isActive && <Badge bg="#fee2e2" color="#b91c1c">Inactive</Badge>}
               </div>
             </div>
@@ -110,12 +108,7 @@ const Warehouses = () => {
             </Field>
             <Field label="Name"><input required style={inputStyle} value={form.name} onChange={set('name')} /></Field>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-            <Field label="Type">
-              <select style={inputStyle} value={form.type} onChange={set('type')}>
-                {Object.entries(TYPE_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            </Field>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <Field label="City"><input style={inputStyle} value={form.city || ''} onChange={set('city')} /></Field>
             <Field label="Phone"><input style={inputStyle} value={form.phone || ''} onChange={set('phone')} /></Field>
           </div>

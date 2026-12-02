@@ -8,6 +8,8 @@ const totals = () => ({ subTotal: T.money(), discountTotal: T.money(), taxTotal:
 const Quotation = define('Quotation', 'quotations', {
   ...docFields(),
   customerId: T.fk(),
+  saleType: T.enum(['retail', 'wholesale'], 'wholesale'),
+  customerName: T.str(120), customerPhone: T.str(40), // walk-in customer on a retail quotation
   date: T.date(false), validUntil: T.dateOnly(),
   ...totals(),
   status: T.enum(['draft', 'sent', 'accepted', 'expired', 'cancelled'], 'draft'),
@@ -39,6 +41,7 @@ const Invoice = define('Invoice', 'invoices', {
   saleType: T.enum(['retail', 'wholesale']),
   customerId: T.fk(),
   saleOrderId: T.fk(true),
+  quotationId: T.fk(true),
   sessionId: T.fk(true),
   invoiceDate: T.date(false),
   dueDate: T.dateOnly(),
@@ -99,11 +102,14 @@ const ReceiptAllocation = define('ReceiptAllocation', 'receipt_allocations', {
 const SaleReturn = define('SaleReturn', 'sale_returns', {
   ...docFields(),
   customerId: T.fk(),
-  invoiceId: T.fk(),
+  invoiceId: T.fk(true), // empty for an open return
+  customerName: T.str(120), // walk-in name on an open return
   returnDate: T.date(false),
   reason: T.str(255),
   totalAmount: T.money(),
   refundAmount: T.money(), // part paid back in cash (only if invoice was already paid)
+  refundMethod: T.str(10), // open return: cash, bank or card
+  adjustedAt: T.date(), adjustedBy: T.fk(true), // open return taken off the customer's credit
   gatePassId: T.fk(true),
   status: T.enum(['pending_approval', 'approved', 'received', 'rejected'], 'pending_approval'),
   approvedBy: T.fk(true), receivedBy: T.fk(true), notes: T.text(),
@@ -111,7 +117,7 @@ const SaleReturn = define('SaleReturn', 'sale_returns', {
 
 const SaleReturnItem = define('SaleReturnItem', 'sale_return_items', {
   saleReturnId: T.fk(),
-  invoiceItemId: T.fk(),
+  invoiceItemId: T.fk(true),
   ...lineQty(),
   rate: T.money(), lineTotal: T.money(),
   condition: T.enum(['good', 'damaged', 'defective'], 'good'),

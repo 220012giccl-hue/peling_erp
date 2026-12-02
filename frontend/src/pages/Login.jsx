@@ -1,36 +1,29 @@
-import React, { useState } from 'react';
-import { useAuth } from '../context/AuthContext';
+// Staff sign in, in the business's own name, logo and colour (Business settings > Website & login page).
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AlertCircle, ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Lock, Mail } from 'lucide-react';
+import { erp } from '../api';
+import { useAuth } from '../context/AuthContext';
 import { getDefaultRoute } from '../utils/routing';
-import { Mail, Lock, Zap, AlertCircle, ArrowLeft, Eye, EyeOff, Shield, BarChart3, Users } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-
-const portals = [
-  { role: 'Admin', icon: <Shield size={16} />, color: '#6366f1', path: 'Full system access' },
-  { role: 'HR', icon: <Users size={16} />, color: '#a855f7', path: 'HR & Payroll center' },
-  { role: 'Sales', icon: <BarChart3 size={16} />, color: '#10b981', path: 'Sales terminal' },
-];
+import { useBrand, brandColors } from '../utils/brand';
+import { BrandMark } from './Landing';
 
 const Login = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const brand = useBrand();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPass, setShowPass] = useState(false);
-  const [companyName, setCompanyName] = useState('Paneling ERP');
-  const [showForgotPass, setShowForgotPass] = useState(false);
+  const [mode, setMode] = useState('login'); // login | forgot (ask for the code) | reset (code + new password)
+  const [info, setInfo] = useState('');
 
-  React.useEffect(() => {
+  useEffect(() => {
     // A stale token from an old session must not be sent from the login page.
     localStorage.removeItem('token');
     localStorage.removeItem('user');
-    import('../api').then(module => {
-      module.erp.get('/business/public').then(res => {
-        if (res.data?.name) setCompanyName(res.data.name);
-      }).catch(() => {});
-    });
   }, []);
 
   const handleSubmit = async (e) => {
@@ -38,170 +31,217 @@ const Login = () => {
     setError('');
     setLoading(true);
     try {
-      const data = await login(email, password);
+      // The login name is trimmed (a pasted space is a common mistake); the password is used exactly as typed.
+      const data = await login(email.trim(), password);
       if (data.user?.mustChangePassword) {
         navigate('/change-password', { replace: true });
         return;
       }
-      const role = data.user?.role || 'cashier';
-      navigate(getDefaultRoute(role), { replace: true });
-    } catch (e) {
-      setError(e.response?.data?.message || 'Invalid login or password.');
+      navigate(getDefaultRoute(data.user?.role || 'cashier'), { replace: true });
+    } catch (err) {
+      setError(err.response?.data?.message || 'Invalid login or password.');
     } finally {
       setLoading(false);
     }
   };
 
+  const c = brandColors(brand);
+  const site = brand?.site || {};
+  const name = brand?.name || 'ERP';
+
   return (
-    <div style={{ minHeight: '100vh', display: 'grid', gridTemplateColumns: '1fr 1fr', fontFamily: "'Outfit', sans-serif" }}>
+    <div className="gx" style={{ '--gold': c.base, '--gold-light': c.light, '--gold-dark': c.dark, '--gold-grad': c.gradient }}>
+      <style>{CSS}</style>
+      <aside className="gx-side">
+        <button className="gx-back" onClick={() => navigate('/')}><ArrowLeft size={16} /> Home</button>
+        <div className="gx-side-mid">
+          <div className="gx-logo">{brand && <BrandMark brand={brand} size={150} />}</div>
+          <h1>{name}</h1>
+          {site.tagline && <p>{site.tagline}</p>}
+        </div>
+        <div className="gx-side-foot">Staff portal · authorised access only</div>
+      </aside>
 
-      {/* Left Panel — Branding */}
-      <div style={{ background: '#0a0f1e', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', padding: '60px', position: 'relative', overflow: 'hidden' }}>
-        {/* ambient glow */}
-        <div style={{ position: 'absolute', top: '-10%', left: '-10%', width: 500, height: 500, background: 'radial-gradient(circle, rgba(var(--theme-primary-rgb),0.18) 0%, transparent 70%)', filter: 'blur(80px)', pointerEvents: 'none' }} />
-        <div style={{ position: 'absolute', bottom: '-10%', right: '-10%', width: 400, height: 400, background: 'radial-gradient(circle, rgba(99,102,241,0.15) 0%, transparent 70%)', filter: 'blur(80px)', pointerEvents: 'none' }} />
+      <main className="gx-main">
+        {mode === 'login' ? (
+        <form className="gx-form" onSubmit={handleSubmit}>
+          <div className="gx-mobile-brand">{brand && <BrandMark brand={brand} size={56} />}<b>{name}</b></div>
+          <h2>Staff Sign In</h2>
+          <p className="gx-sub">Sign in with the login given by your administrator.</p>
 
-        <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.6 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, cursor: 'pointer' }} onClick={() => navigate('/')}>
-            <div style={{ width: 44, height: 44, borderRadius: 14, background: 'linear-gradient(135deg, var(--theme-primary), #6366f1)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Zap size={22} fill="white" color="white" />
-            </div>
-            <div>
-              <div style={{ fontSize: 20, fontWeight: 900, color: 'white', letterSpacing: '-0.02em' }}>{companyName}</div>
-              <div style={{ fontSize: 10, color: 'var(--text-main)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em' }}>ERP v2.0</div>
-            </div>
-          </div>
-        </motion.div>
+          {info && <div className="gx-ok" role="status"><CheckCircle2 size={17} /> {info}</div>}
+          {error && <div className="gx-error" role="alert"><AlertCircle size={17} /> {error}</div>}
 
-        <motion.div initial={{ opacity: 0, y: 30 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.7, delay: 0.2 }} style={{ position: 'relative', zIndex: 1 }}>
-          <div style={{ display: 'inline-block', padding: '6px 14px', borderRadius: 100, background: 'rgba(var(--theme-primary-rgb),0.12)', color: 'var(--theme-primary)', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: 24, border: '1px solid rgba(var(--theme-primary-rgb),0.2)' }}>
-            Secure Employee Portal
-          </div>
-          <h1 style={{ fontSize: 52, fontWeight: 900, lineHeight: 1.1, letterSpacing: '-0.04em', color: 'white', marginBottom: 20 }}>
-            Your department.<br /><span style={{ background: 'linear-gradient(135deg, var(--theme-primary), #6366f1)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>Your portal.</span>
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: 17, lineHeight: 1.6, fontWeight: 500, maxWidth: 400 }}>
-            Each employee logs in once and is automatically routed to their department's workspace — no confusion, no wrong access.
-          </p>
-
-          <div style={{ marginTop: 48, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            {portals.map((p, i) => (
-              <motion.div key={p.role} initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.5 + i * 0.1 }}
-                style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 18px', borderRadius: 16, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)' }}>
-                <div style={{ width: 36, height: 36, borderRadius: 11, background: `${p.color}18`, color: p.color, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  {p.icon}
-                </div>
-                <div>
-                  <div style={{ fontWeight: 800, color: 'white', fontSize: 14 }}>{p.role} Portal</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-main)', fontWeight: 600 }}>{p.path}</div>
-                </div>
-                <div style={{ marginLeft: 'auto', fontSize: 11, color: '#10b981', fontWeight: 800, background: 'rgba(16,185,129,0.1)', padding: '3px 10px', borderRadius: 100 }}>Active</div>
-              </motion.div>
-            ))}
-          </div>
-        </motion.div>
-
-        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.8 }}
-          style={{ fontSize: 12, color: 'var(--text-main)', fontWeight: 600 }}>
-          © 2026 {companyName}
-        </motion.div>
-      </div>
-
-      {/* Right Panel — Form */}
-      <div style={{ background: 'var(--bg-body)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '60px 80px', position: 'relative' }}>
-        <motion.button initial={{ opacity: 0 }} animate={{ opacity: 1 }} whileHover={{ x: -4 }}
-          onClick={() => navigate('/')}
-          style={{ position: 'absolute', top: 40, left: 40, display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', color: 'var(--text-muted)', fontWeight: 700, fontSize: 14, cursor: 'pointer', fontFamily: "'Outfit', sans-serif" }}>
-          <ArrowLeft size={16} /> Back
-        </motion.button>
-
-        <motion.div initial={{ opacity: 0, y: 24 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }} style={{ width: '100%', maxWidth: 420 }}>
-          <div style={{ marginBottom: 40 }}>
-            <h2 style={{ fontSize: 36, fontWeight: 900, color: 'var(--text-main)', letterSpacing: '-0.03em', marginBottom: 8 }}>Welcome back</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: 15, fontWeight: 500 }}>Sign in to access your department portal</p>
+          <label className="gx-label" htmlFor="gx-login">Email, phone or username</label>
+          <div className="gx-input">
+            <Mail size={17} />
+            <input id="gx-login" type="text" placeholder="name@company.com" required autoComplete="username"
+              value={email} onChange={e => setEmail(e.target.value)} />
           </div>
 
-          <AnimatePresence>
-            {error && (
-              <motion.div initial={{ opacity: 0, y: -8, height: 0 }} animate={{ opacity: 1, y: 0, height: 'auto' }} exit={{ opacity: 0, height: 0 }}
-                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 16px', borderRadius: 14, background: '#fef2f2', border: '1px solid #fecaca', marginBottom: 20 }}>
-                <AlertCircle size={16} color="#ef4444" />
-                <span style={{ fontSize: 13, fontWeight: 600, color: '#dc2626' }}>{error}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-            <div>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Email, Phone or Username</label>
-              <div style={{ position: 'relative' }}>
-                <Mail size={17} style={{ position: 'absolute', left: 16, top: 16, color: 'var(--text-muted)' }} />
-                <input type="text" placeholder="email, phone or username" required autoComplete="username"
-                  style={{ width: '100%', padding: '14px 14px 14px 46px', borderRadius: 14, border: '1.5px solid var(--border-main)', outline: 'none', fontFamily: "'Outfit', sans-serif", fontSize: 15, fontWeight: 600, color: 'var(--text-main)', background: 'var(--bg-surface)', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
-                  onFocus={e => e.target.style.borderColor = 'var(--theme-primary)'}
-                  onBlur={e => e.target.style.borderColor = '#e2e8f0'}
-                  value={email} onChange={e => setEmail(e.target.value)} />
-              </div>
-            </div>
-
-            <div>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>Password</label>
-              <div style={{ position: 'relative' }}>
-                <Lock size={17} style={{ position: 'absolute', left: 16, top: 16, color: 'var(--text-muted)' }} />
-                <input type={showPass ? 'text' : 'password'} placeholder="••••••••" required
-                  style={{ width: '100%', padding: '14px 46px 14px 46px', borderRadius: 14, border: '1.5px solid var(--border-main)', outline: 'none', fontFamily: "'Outfit', sans-serif", fontSize: 15, fontWeight: 600, color: 'var(--text-main)', background: 'var(--bg-surface)', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
-                  onFocus={e => e.target.style.borderColor = 'var(--theme-primary)'}
-                  onBlur={e => e.target.style.borderColor = '#e2e8f0'}
-                  value={password} onChange={e => setPassword(e.target.value)} />
-                <button type="button" onClick={() => setShowPass(v => !v)}
-                  style={{ position: 'absolute', right: 14, top: 14, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}>
-                  {showPass ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
-              <button type="button" onClick={() => setShowForgotPass(true)} style={{ background: 'none', border: 'none', color: 'var(--theme-primary)', fontWeight: 700, fontSize: 13, cursor: 'pointer' }}>
-                Forgot Password?
-              </button>
-            </div>
-
-            <motion.button type="submit" disabled={loading}
-              whileHover={!loading ? { scale: 1.02, boxShadow: '0 16px 40px rgba(var(--theme-primary-rgb),0.3)' } : {}}
-              whileTap={!loading ? { scale: 0.98 } : {}}
-              style={{ padding: '16px', borderRadius: 14, background: loading ? '#93c5fd' : 'linear-gradient(135deg, var(--theme-primary), #6366f1)', color: 'white', fontWeight: 800, border: 'none', cursor: loading ? 'not-allowed' : 'pointer', fontSize: 16, fontFamily: "'Outfit', sans-serif", marginTop: 6, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
-              {loading ? (
-                <><span style={{ width: 18, height: 18, border: '2px solid white', borderTopColor: 'transparent', borderRadius: '50%', display: 'inline-block', animation: 'spin 0.7s linear infinite' }} /> Signing in...</>
-              ) : 'Sign In to Portal →'}
-            </motion.button>
-          </form>
-        </motion.div>
-      </div>
-
-      <AnimatePresence>
-        {showForgotPass && (
-          <div style={{ position: 'fixed', inset: 0, zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-            <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setShowForgotPass(false)} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.5)' }} />
-            <motion.div initial={{ scale: 0.9, y: 20 }} animate={{ scale: 1, y: 0 }} exit={{ scale: 0.9 }} style={{ background: 'var(--bg-surface)', borderRadius: 24, width: '100%', maxWidth: 400, position: 'relative', padding: 32 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 16 }}>
-                <div style={{ width: 44, height: 44, borderRadius: 12, background: '#eff6ff', color: 'var(--theme-primary)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Lock size={20} /></div>
-                <h2 style={{ fontSize: 20, fontWeight: 900 }}>Reset Password</h2>
-              </div>
-              <p style={{ color: 'var(--text-muted)', fontSize: 14, fontWeight: 500, lineHeight: 1.5, marginBottom: 24 }}>
-                For security reasons, password resets must be authorized by your System Administrator. 
-                Please contact them to receive a new temporary password.
-              </p>
-              <button onClick={() => setShowForgotPass(false)} style={{ width: '100%', padding: '14px', borderRadius: 12, background: 'var(--theme-primary)', color: 'white', fontWeight: 800, border: 'none', cursor: 'pointer' }}>
-                Understood
-              </button>
-            </motion.div>
+          <label className="gx-label" htmlFor="gx-pass">Password</label>
+          <div className="gx-input">
+            <Lock size={17} />
+            <input id="gx-pass" type={showPass ? 'text' : 'password'} placeholder="••••••••" required autoComplete="current-password"
+              value={password} onChange={e => setPassword(e.target.value)} />
+            <button type="button" className="gx-eye" aria-label={showPass ? 'Hide password' : 'Show password'} onClick={() => setShowPass(v => !v)}>
+              {showPass ? <EyeOff size={17} /> : <Eye size={17} />}
+            </button>
           </div>
+
+          <div className="gx-row">
+            <button type="button" className="gx-link" onClick={() => { setError(''); setInfo(''); setMode('forgot'); }}>Forgot password?</button>
+          </div>
+
+          <button type="submit" className="gx-submit" disabled={loading}>
+            {loading ? <><span className="gx-spin" /> Signing in...</> : 'Sign In'}
+          </button>
+        </form>
+        ) : (
+          <ForgotPassword brand={brand} name={name} startEmail={email.includes('@') ? email.trim() : ''}
+            mode={mode} setMode={setMode}
+            onDone={(msg) => { setInfo(msg); setError(''); setPassword(''); setMode('login'); }} />
         )}
-      </AnimatePresence>
-
-      <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
+      </main>
     </div>
   );
 };
+
+// Forgot password: the code goes to the account's email (works 10 minutes), then a new password is set.
+function ForgotPassword({ brand, name, startEmail, mode, setMode, onDone }) {
+  const [email, setEmail] = useState(startEmail);
+  const [code, setCode] = useState('');
+  const [pass, setPass] = useState('');
+  const [pass2, setPass2] = useState('');
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+
+  const sendCode = async (e) => {
+    e?.preventDefault();
+    setError(''); setInfo(''); setBusy(true);
+    try {
+      const { data } = await erp.post('/auth/forgot-password', { email: email.trim() });
+      setInfo(data.message);
+      setCode('');
+      setMode('reset');
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not reach the server. Please try again.');
+    } finally { setBusy(false); }
+  };
+
+  const reset = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (pass !== pass2) { setError('The two new passwords are not the same'); return; }
+    setBusy(true);
+    try {
+      const { data } = await erp.post('/auth/reset-password', { email: email.trim(), code: code.trim(), newPassword: pass });
+      onDone(data.message);
+    } catch (err) {
+      setError(err.response?.data?.message || 'Could not reach the server. Please try again.');
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <form className="gx-form" onSubmit={mode === 'forgot' ? sendCode : reset} data-testid="forgot-form">
+      <div className="gx-mobile-brand">{brand && <BrandMark brand={brand} size={56} />}<b>{name}</b></div>
+      <h2>{mode === 'forgot' ? 'Forgot password' : 'Set a new password'}</h2>
+      <p className="gx-sub">{mode === 'forgot'
+        ? 'Enter the email of your account. We will send a 6-digit code to it.'
+        : 'Enter the 6-digit code from your email and choose a new password.'}</p>
+
+      {info && <div className="gx-ok" role="status"><CheckCircle2 size={17} /> {info}</div>}
+      {error && <div className="gx-error" role="alert"><AlertCircle size={17} /> {error}</div>}
+
+      <label className="gx-label" htmlFor="gx-fp-email">Email</label>
+      <div className="gx-input">
+        <Mail size={17} />
+        <input id="gx-fp-email" type="email" required autoComplete="email" placeholder="name@company.com" readOnly={mode === 'reset'}
+          value={email} onChange={e => setEmail(e.target.value)} />
+      </div>
+
+      {mode === 'reset' && <>
+        <label className="gx-label" htmlFor="gx-fp-code">6-digit code</label>
+        <div className="gx-input">
+          <KeyRound size={17} />
+          <input id="gx-fp-code" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" maxLength={6} placeholder="123456"
+            value={code} onChange={e => setCode(e.target.value.replace(/[^0-9]/g, ''))} />
+        </div>
+        <label className="gx-label" htmlFor="gx-fp-pass">New password</label>
+        <div className="gx-input">
+          <Lock size={17} />
+          <input id="gx-fp-pass" type={show ? 'text' : 'password'} required autoComplete="new-password" placeholder="At least 8 letters and numbers"
+            value={pass} onChange={e => setPass(e.target.value)} />
+          <button type="button" className="gx-eye" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(v => !v)}>
+            {show ? <EyeOff size={17} /> : <Eye size={17} />}
+          </button>
+        </div>
+        <label className="gx-label" htmlFor="gx-fp-pass2">Confirm new password</label>
+        <div className="gx-input">
+          <Lock size={17} />
+          <input id="gx-fp-pass2" type={show ? 'text' : 'password'} required autoComplete="new-password"
+            value={pass2} onChange={e => setPass2(e.target.value)} />
+        </div>
+        <p className="gx-hint">At least 8 characters, with letters and numbers.</p>
+      </>}
+
+      <button type="submit" className="gx-submit" disabled={busy}>
+        {busy ? <><span className="gx-spin" /> Please wait...</> : mode === 'forgot' ? 'Send code' : 'Change password'}
+      </button>
+      <div className="gx-row gx-row-split">
+        <button type="button" className="gx-link" onClick={() => setMode('login')}><ArrowLeft size={13} /> Back to sign in</button>
+        {mode === 'reset' && <button type="button" className="gx-link" disabled={busy} onClick={sendCode}>Send a new code</button>}
+      </div>
+    </form>
+  );
+}
+
+const CSS = `
+.gx { min-height: 100vh; display: grid; grid-template-columns: 1fr 1fr; font-family: 'Outfit', sans-serif; background: #fff; }
+.gx * { box-sizing: border-box; }
+.gx-side { position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; padding: 40px 48px; color: #1f1b14;
+  background: linear-gradient(180deg, #faf7f0 0%, #f4eedf 100%); border-right: 1px solid #ece6d8; }
+.gx-back { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; background: #fff; border: 1px solid #e2dccd; color: #4a443a; padding: 8px 14px; border-radius: 10px; cursor: pointer; font: inherit; font-weight: 700; font-size: 14px; }
+.gx-back:hover { color: var(--gold-dark); border-color: var(--gold); }
+.gx-side-mid { text-align: center; display: flex; flex-direction: column; align-items: center; }
+.gx-logo { width: 220px; height: 220px; border-radius: 28px; display: flex; align-items: center; justify-content: center; margin-bottom: 26px;
+  background: #fff; border: 1px solid #ece6d8; box-shadow: 0 24px 50px -30px rgba(60,45,10,0.35); }
+.gx-side h1 { font-size: clamp(28px, 3vw, 38px); font-weight: 800; letter-spacing: -0.02em; margin: 0 0 8px; color: #1a1610; }
+.gx-side p { margin: 0; color: #6b6457; font-size: 17px; }
+.gx-side-foot { text-align: center; color: #8d8470; font-size: 13px; letter-spacing: .04em; }
+.gx-main { display: flex; align-items: center; justify-content: center; padding: 40px 24px; }
+.gx-form { width: 100%; max-width: 420px; display: flex; flex-direction: column; }
+.gx-mobile-brand { display: none; align-items: center; gap: 12px; margin-bottom: 26px; font-size: 18px; color: #1f1a10; }
+.gx-form h2 { font-size: 34px; font-weight: 900; letter-spacing: -0.02em; margin: 0 0 6px; color: #1f1a10; }
+.gx-sub { margin: 0 0 26px; color: #6b6352; font-size: 15px; }
+.gx-error { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-radius: 12px; background: #fdecec; color: #b42318; font-weight: 700; font-size: 14px; margin-bottom: 18px; }
+.gx-label { font-size: 13px; font-weight: 800; color: #3d3627; margin: 0 0 8px; }
+.gx-input { position: relative; display: flex; align-items: center; margin-bottom: 18px; }
+.gx-input > svg { position: absolute; left: 15px; color: #8d8470; pointer-events: none; }
+.gx-input input { width: 100%; padding: 14px 46px; border-radius: 13px; border: 1.5px solid #ddd5c3; background: #fff; color: #1f1a10; font: inherit; font-size: 15px; font-weight: 600; outline: none; transition: border-color .15s, box-shadow .15s; }
+.gx-input input:focus { border-color: var(--gold); box-shadow: 0 0 0 4px rgba(201,162,39,0.18); }
+.gx-eye { position: absolute; right: 10px; background: none; border: 0; color: #8d8470; cursor: pointer; padding: 6px; display: flex; }
+.gx-row { display: flex; justify-content: flex-end; margin: -6px 0 12px; }
+.gx-link { background: none; border: 0; color: var(--gold-dark); font: inherit; font-weight: 800; font-size: 13px; cursor: pointer; padding: 0; }
+.gx-ok { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; background: #e9f7ef; color: #146c3c; font-weight: 700; font-size: 14px; line-height: 1.45; margin-bottom: 18px; }
+.gx-ok svg, .gx-error svg { flex: none; margin-top: 1px; }
+.gx-hint { margin: -8px 0 14px; color: #6b6352; font-size: 13px; }
+.gx-row-split { justify-content: space-between; margin: 16px 0 0; }
+.gx-link { display: inline-flex; align-items: center; gap: 4px; }
+.gx-link:disabled { opacity: .6; cursor: not-allowed; }
+.gx-input input[readonly] { background: #f1ede2; color: #6b6352; }
+.gx-submit { margin-top: 6px; padding: 15px; border-radius: 12px; border: 0; background: var(--gold); color: #fff; font: inherit; font-size: 16px; font-weight: 900; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 14px 30px -14px var(--gold-dark); }
+.gx-submit:disabled { opacity: .7; cursor: not-allowed; }
+.gx-spin { width: 17px; height: 17px; border: 2px solid #fff; border-top-color: transparent; border-radius: 50%; animation: gxspin .7s linear infinite; }
+@keyframes gxspin { to { transform: rotate(360deg); } }
+@media (max-width: 860px) {
+  .gx { grid-template-columns: 1fr; }
+  .gx-side { display: none; }
+  .gx-mobile-brand { display: flex; }
+  .gx-main { align-items: flex-start; padding: 40px 16px; }
+}
+`;
 
 export default Login;

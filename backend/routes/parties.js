@@ -11,11 +11,13 @@ const auditService = require('../services/auditService');
 const { handle, tx, fail, writeWarehouse, scopeWhere } = require('../utils/http');
 const { sequelize } = require('../models');
 const { toP, fromP } = require('../utils/money');
+const dates = require('../utils/dates');
+const { isDryRun, runUnit, importRows, text, blank, yesNo, num } = require('../utils/importRun');
 const router = express.Router();
 
 router.use(auth, warehouseScope);
 
-const CUSTOMER_FIELDS = ['name', 'shopName', 'phone', 'email', 'address', 'city', 'area', 'customerType', 'priceType', 'taxNo', 'homeWarehouseId', 'salesmanUserId', 'isActive'];
+const CUSTOMER_FIELDS = ['name', 'shopName', 'phone', 'email', 'address', 'city', 'area', 'customerType', 'priceType', 'taxNo', 'homeWarehouseId', 'salesmanUserId', 'isActive', 'isDailyBilling'];
 const SUPPLIER_FIELDS = ['name', 'contactPerson', 'phone', 'email', 'address', 'city', 'category', 'taxNo', 'paymentTermsDays', 'isActive'];
 const pick = (body, fields) => Object.fromEntries(fields.filter(f => body[f] !== undefined).map(f => [f, body[f] === '' ? null : body[f]]));
 
@@ -122,55 +124,80 @@ router.put('/suppliers/:id', permit('supplier.manage'), handle(async (req) => {
   return s.update(pick(req.body, SUPPLIER_FIELDS));
 }));
 
-// ---------------- bulk import (Excel rows from the browser) ----------------
+// ---------------- bulk import (Excel / CSV rows from the browser) ----------------
 // Matches existing parties by name (case-insensitive) and updates them; new ones are created.
 // Opening balance is applied only when a party is created (in the selected warehouse).
+// body.dryRun = true checks every row and saves nothing.
 async function importParties(req, kind) {
-  const rows = Array.isArray(req.body.rows) ? req.body.rows : [];
-  if (!rows.length) throw fail('No rows to import');
-  if (rows.length > 5000) throw fail('Import at most 5000 rows at a time');
+  const dryRun = isDryRun(req);
+  const rows = importRows(req);
   const isCust = kind === 'customer';
   const Model = isCust ? Customer : Supplier;
   const FIELDS = isCust ? CUSTOMER_FIELDS : SUPPLIER_FIELDS;
   const canCredit = req.user.isOwner || req.rights.permissions.has('customer.creditLimit.edit');
-  const result = { created: 0, updated: 0, errors: [] };
-  for (const [i, r] of rows.entries()) {
-    const rowNo = i + 2;
-    const name = String(r.name || '').trim();
+  const result = { dryRun, total: rows.length, created: 0, updated: 0, errors: [], notes: [], results: [] };
+  const seen = new Map(); // name in this file -> first row
+  let creditIgnored = 0;
+  for (const r of rows) {
+    const rowNo = r._row;
+    const name = text(r.name).replace(/\s+/g, ' ');
     if (!name) { result.errors.push({ row: rowNo, message: 'Name is missing' }); continue; }
+    const problems = [];
+    const numbers = {};
+    const numberCols = isCust ? [['creditLimit', 'Credit limit'], ['creditDays', 'Credit days']] : [['paymentTermsDays', 'Payment terms days']];
+    for (const [k, label] of numberCols) {
+      const n = num(r[k], label);
+      if (n.error) problems.push(n.error); else if (n.value !== undefined) numbers[k] = n.value;
+    }
+    const opening = num(r.openingBalance, 'Opening balance', { min: -1e12 });
+    if (opening.error) problems.push(opening.error);
+    if (!blank(r.email) && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text(r.email))) problems.push('Email is not valid');
+    const type = text(r.customerType).toLowerCase();
+    if (isCust && type && !['retail', 'wholesale'].includes(type)) problems.push('Customer type must be retail or wholesale');
+    const daily = isCust ? yesNo(r.isDailyBilling) : undefined;
+    if (isCust && !blank(r.isDailyBilling) && daily === undefined) problems.push('Daily billing must be yes or no');
+    const key = name.toLowerCase();
+    if (seen.has(key)) problems.push(`"${name}" is already on row ${seen.get(key)} of this file`);
+    if (problems.length) { result.errors.push({ row: rowNo, label: name, message: problems.join('. ') }); continue; }
+    seen.set(key, rowNo);
     try {
-      await tx(async (t) => {
+      const action = await runUnit(dryRun, async (t) => {
         const data = pick(r, FIELDS);
+        for (const f of Object.keys(data)) if (typeof data[f] === 'string') data[f] = data[f].trim() || null;
+        delete data.creditLimit; delete data.creditDays;
+        delete data.homeWarehouseId; delete data.salesmanUserId;
+        if (data.isActive !== undefined) { const a = yesNo(r.isActive); if (a === undefined) delete data.isActive; else data.isActive = a; }
         data.name = name;
         if (isCust) {
-          if (data.customerType && !['retail', 'wholesale'].includes(data.customerType)) throw fail('customerType must be retail or wholesale');
-          if (data.customerType && !data.priceType) data.priceType = data.customerType;
-          if (canCredit) {
-            if (r.creditLimit !== undefined && r.creditLimit !== '') data.creditLimit = Number(r.creditLimit);
-            if (r.creditDays !== undefined && r.creditDays !== '') data.creditDays = Number(r.creditDays);
-          }
-        } else if (r.paymentTermsDays !== undefined && r.paymentTermsDays !== '') data.paymentTermsDays = Number(r.paymentTermsDays);
-        const existing = await Model.findOne({ where: sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), name.toLowerCase()), transaction: t });
+          if (type) { data.customerType = type; if (!data.priceType) data.priceType = type; }
+          if (daily !== undefined) data.isDailyBilling = daily; else delete data.isDailyBilling;
+          if (canCredit) Object.assign(data, numbers);
+          else if (numbers.creditLimit !== undefined || numbers.creditDays !== undefined) creditIgnored += 1;
+        } else if (numbers.paymentTermsDays !== undefined) data.paymentTermsDays = numbers.paymentTermsDays;
+        const existing = await Model.findOne({ where: sequelize.where(sequelize.fn('LOWER', sequelize.col('name')), key), transaction: t });
         if (existing) {
           await existing.update(data, { transaction: t });
-          result.updated += 1;
-          return;
+          return 'update';
         }
-        const opening = Number(r.openingBalance || 0);
-        const row = await Model.create({ ...data, code: await nextCode(Model, isCust ? 'C' : 'S'), openingBalance: opening }, { transaction: t });
-        if (opening) {
+        const open = opening.value || 0;
+        const row = await Model.create({ ...data, code: await nextCode(Model, isCust ? 'C' : 'S'), openingBalance: open }, { transaction: t });
+        if (open) {
           const warehouseId = writeWarehouse(req);
           await ledgerService.post({ partyType: kind, partyId: row.id, warehouseId, docType: 'opening', docId: row.id, docNo: row.code,
-            debit: isCust ? (opening > 0 ? opening : 0) : (opening < 0 ? -opening : 0),
-            credit: isCust ? (opening < 0 ? -opening : 0) : (opening > 0 ? opening : 0), narration: 'Opening balance (import)' }, t);
+            debit: isCust ? (open > 0 ? open : 0) : (open < 0 ? -open : 0),
+            credit: isCust ? (open < 0 ? -open : 0) : (open > 0 ? open : 0), narration: 'Opening balance (import)' }, t);
         }
-        result.created += 1;
+        return 'create';
       });
+      if (action === 'update') result.updated += 1; else result.created += 1;
+      result.results.push({ rows: [rowNo], action, label: name,
+        detail: action === 'update' ? 'Existing record will be updated' + (blank(r.openingBalance) ? '' : ' (opening balance is used only for new records)') : (opening.value ? `Opening balance Rs ${opening.value.toLocaleString('en-PK')}` : '') });
     } catch (err) {
-      result.errors.push({ row: rowNo, name, message: err.message });
+      result.errors.push({ row: rowNo, label: name, message: err.message });
     }
   }
-  await auditService.log(req, { module: isCust ? 'customers' : 'suppliers', action: 'IMPORT', newValue: { created: result.created, updated: result.updated, errors: result.errors.length } });
+  if (creditIgnored) result.notes.push(`Credit limit and credit days were not changed on ${creditIgnored} row(s): only users with the right to change credit limits can set them`);
+  if (!dryRun) await auditService.log(req, { module: isCust ? 'customers' : 'suppliers', action: 'IMPORT', newValue: { file: text(req.body.fileName) || null, rows: rows.length, created: result.created, updated: result.updated, errors: result.errors.length } });
   return result;
 }
 router.post('/customers/import', permit('customer.manage'), handle((req) => importParties(req, 'customer')));
@@ -180,8 +207,8 @@ router.post('/suppliers/import', permit('supplier.manage'), handle((req) => impo
 router.get('/:type(customers|suppliers)/:id/ledger', permit.any(['customer.view', 'supplier.view', 'report.party']), handle(async (req) => {
   const partyType = req.params.type === 'customers' ? 'customer' : 'supplier';
   const where = { partyType, partyId: req.params.id, ...scopeWhere(req) };
-  const from = req.query.from ? new Date(req.query.from) : null;
-  const to = req.query.to ? new Date(`${req.query.to}T23:59:59`) : null;
+  const from = req.query.from ? dates.dayStart(req.query.from) : null;
+  const to = req.query.to ? dates.dayEnd(req.query.to) : null;
   let openingP = 0;
   if (from) {
     const before = await PartyLedger.findOne({ where: { ...where, entryDate: { [Op.lt]: from } }, attributes: [[fn('SUM', col('debit')), 'd'], [fn('SUM', col('credit')), 'c']], raw: true });

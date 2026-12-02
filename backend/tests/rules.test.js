@@ -5,7 +5,7 @@ process.env.DB_NAME = 'erp_paneling_test';
 const request = require('supertest');
 const { Op } = require('sequelize');
 const { app } = require('../server');
-const { sequelize, Role, Product, ProductVariant, Unit, VariantUnit, Warehouse, WarehouseStock, StockMovement, User, Invoice, VariantPrice } = require('../models');
+const { sequelize, Role, Product, ProductVariant, Unit, VariantUnit, Warehouse, WarehouseStock, StockMovement, User, Invoice, VariantPrice, CustomerReceipt, ReceiptAllocation } = require('../models');
 
 const api = () => request(app);
 const tok = {};
@@ -44,31 +44,27 @@ beforeAll(async () => {
   ids.cust = ok(await api().post('/api/parties/customers').set(as('owner', ids.w)).send({ name: 'Rule Customer', phone: '9', customerType: 'wholesale', creditLimit: 500000, creditDays: 1 }), 'cust').id;
 });
 
-test('below-cost sale: price override without the below-cost right needs an approval; owner approves; report lists it', async () => {
+test('below-cost sale stops with an error for every role; a cashier without price override cannot send a rate', async () => {
   const body = { saleType: 'retail', items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1, rate: 930 }], payments: [{ method: 'cash', amount: 930 }] };
   const prev = await api().post('/api/selling/preview').set(as('pricer', ids.w)).send(body);
-  expect(prev.body.needs.map(n => n.type)).toContain('below_cost');
-  const r = await api().post('/api/selling/invoices').set(as('pricer', ids.w)).send(body);
-  expect([r.status, r.body.code, r.body.approvalType]).toEqual([409, 'NEEDS_APPROVAL', 'below_cost']);
+  // the pricer has no cost.view: told it is below the purchase value, never the cost
+  expect(prev.body.blocks.join(' ')).toMatch(/This price is at or below the purchase value. Sale is not allowed at or below the purchase value./);
+  expect(prev.body.blocks.join(' ')).not.toMatch(/940/);
+  for (const who of ['pricer', 'head', 'owner']) {
+    const r = await api().post('/api/selling/invoices').set(as(who, ids.w)).send(body);
+    expect(r.status).toBe(400);
+    expect(r.body.message).toMatch(/at or below the purchase value/);
+    if (who === 'pricer') expect(r.body.message).not.toMatch(/940/);
+    else expect(r.body.message).toMatch(/Sale price Rs 930 per piece is at or below the purchase value of Rs 940 per piece\./);
+  }
   expect(await stockOf(ids.w, ids.variant)).toBe(100);
-  expect((await api().post(`/api/approvals/${r.body.approvalId}/approve`).set(as('owner', ids.w)).send({})).status).toBe(200);
-  const done = await api().post('/api/selling/invoices').set(as('pricer', ids.w)).send({ ...body, approvals: { belowCost: r.body.approvalId } });
-  expect(done.status).toBe(200);
-  expect(await stockOf(ids.w, ids.variant)).toBe(99);
-  const rep = await api().get('/api/analytics/reports/below-cost-sales?from=2020-01-01').set(as('owner', ids.w));
-  expect(rep.body.some(x => x.docNo === done.body.docNo)).toBe(true);
-  // a cashier without price override cannot even send a rate
-  const c = await api().post('/api/selling/preview').set(as('cashier', ids.w)).send(body);
-  expect(c.status).toBe(403);
-  // the used approval cannot be used twice
-  expect((await api().post('/api/selling/invoices').set(as('pricer', ids.w)).send({ ...body, approvals: { belowCost: r.body.approvalId } })).status).toBe(400); // already used
-  // the head holds the below-cost right: no approval needed, but the sale is still listed in the report
-  const h = await api().post('/api/selling/invoices').set(as('head', ids.w)).send(body);
-  expect(h.status).toBe(200);
+  expect((await api().post('/api/selling/preview').set(as('cashier', ids.w)).send(body)).status).toBe(403);
+  // two pieces at list price: later tests count on this stock
+  for (let n = 0; n < 2; n += 1) ok(await api().post('/api/selling/invoices').set(as('head', ids.w)).send({ saleType: 'retail', items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }], payments: [{ method: 'cash', amount: 99999 }] }), 'sale');
 });
 
 test('overdue credit: a customer with an unpaid invoice past its due date gets a warning on the next sale', async () => {
-  const inv = ok(await api().post('/api/selling/invoices').set(as('head', ids.w)).send({ saleType: 'wholesale', customerId: ids.cust, items: [{ variantId: ids.variant, unitId: ids.box, qty: 1 }] }), 'credit inv');
+  const inv = ok(await api().post('/api/selling/invoices').set(as('head', ids.w)).send({ saleType: 'wholesale', customerId: ids.cust, items: [{ variantId: ids.variant, unitId: ids.box, qty: 1, rate: 100000 }] }), 'credit inv');
   const row = await Invoice.findByPk(inv.id);
   expect(row.paymentStatus).toBe('credit');
   expect(row.dueDate).toBeTruthy();
@@ -145,7 +141,8 @@ test('Excel import: opening stock per warehouse = sum of opening movements; box 
 
 test('document lines keep the order they were entered: invoice, gate passes, quotation, sale order', async () => {
   // Line ids are random UUIDs, so without a saved line number these come back shuffled.
-  const variants = await ProductVariant.findAll({ limit: 8, order: [['id', 'DESC']] });
+  // never the rules item: its average cost (940/pc) is what the price checks in this file rely on
+  const variants = await ProductVariant.findAll({ where: { id: { [Op.ne]: ids.variant } }, limit: 8, order: [['id', 'DESC']] });
   expect(variants.length).toBeGreaterThanOrEqual(6);
   const items = [];
   for (const v of variants) {
@@ -153,6 +150,7 @@ test('document lines keep the order they were entered: invoice, gate passes, quo
     items.push({ variantId: v.id, unitId: base.unitId, qty: 1 });
   }
   ok(await api().post('/api/stock/adjustments').set(as('owner', ids.w)).send({ reason: 'found', items: items.map(i => ({ ...i, qty: 20, unitCost: 1 })) }), 'line order stock');
+  items.forEach((i) => { i.rate = 2000; }); // above the purchase price whatever the list says
   const entered = items.map(i => i.variantId);
   const order = (doc) => doc.Items.map(i => i.variantId);
 
@@ -166,7 +164,7 @@ test('document lines keep the order they were entered: invoice, gate passes, quo
   expect(order(lookup)).toEqual(entered);
 
   const whole = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'wholesale', customerId: ids.cust, items }), 'wholesale');
-  const dispatched = ok(await api().post(`/api/selling/invoices/${whole.id}/dispatch`).set(as('owner', ids.w)).send({ vehicleNo: 'LINE-1' }), 'dispatch');
+  const dispatched = ok(await api().get(`/api/selling/invoices/${whole.id}`).set(as('owner', ids.w)), 'wholesale full').gatePasses[0]; // made with the invoice
   expect(order(ok(await api().get(`/api/gate-passes/${dispatched.id}`).set(as('owner', ids.w)), 'dispatch pass'))).toEqual(entered);
   const register = ok(await api().get('/api/gate-passes').set(as('owner', ids.w)), 'register');
   expect(order(register.find(g => g.id === dispatched.id))).toEqual(entered);
@@ -278,6 +276,143 @@ test('sale orders and quotations open by id: in the right warehouse only, lines 
   expect(quick.body.customerType).toBe('retail');
 });
 
+test('quotation to invoice: quoted rate kept, lines editable, used once, reopened on cancel; print data splits cash, card and bank', async () => {
+  const listed = (await VariantPrice.findOne({ where: { variantId: ids.variant, unitId: ids.box, priceType: 'wholesale', warehouseId: null, effectiveTo: null } }));
+  const original = Number(listed.price);
+  // a wholesale box price above the purchase value (940/pc x 10), so only the quotation rules are tested here
+  const before = 12000;
+  ok(await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.w)).send({ unitId: ids.box, priceType: 'wholesale', price: before }), 'price above cost');
+  const quote = ok(await api().post('/api/selling/quotations').set(as('head', ids.w)).send({ customerId: ids.cust, items: [{ variantId: ids.variant, unitId: ids.box, qty: 2 }] }), 'quotation');
+  const saved = ok(await api().get(`/api/selling/quotations/${quote.id}`).set(as('head', ids.w)), 'open');
+  expect(Number(saved.Items[0].rate)).toBe(before);
+  expect(Number(saved.grandTotal)).toBeGreaterThan(0);
+
+  // The list price goes up after the customer took the quotation
+  ok(await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.w)).send({ unitId: ids.box, priceType: 'wholesale', price: before + 100 }), 'price up');
+  const lines = [{ variantId: ids.variant, unitId: ids.box, qty: 1 }]; // edited: 2 boxes became 1
+  const prev = ok(await api().post('/api/selling/preview').set(as('owner', ids.w)).send({ saleType: 'wholesale', quotationId: quote.id, customerId: ids.cust, items: lines }), 'preview');
+  expect(prev.lines[0].rate).toBe(before);
+  expect(ok(await api().post('/api/selling/preview').set(as('owner', ids.w)).send({ saleType: 'wholesale', items: lines }), 'no quote').lines[0].rate).toBe(before + 100);
+
+  // Another warehouse cannot bill it
+  const other = (await Warehouse.findOne({ where: { code: 'RL2' } })).id;
+  expect((await api().post('/api/selling/invoices').set(as('owner', other)).send({ saleType: 'wholesale', quotationId: quote.id, customerId: ids.cust, items: lines })).status).toBe(403);
+
+  const a = before / 2; // three methods adding up to the invoice value without tax
+  const payments = [{ method: 'cash', amount: 100 }, { method: 'card', amount: 200 }, { method: 'bank', amount: a - 300 }];
+  const inv = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'wholesale', quotationId: quote.id, customerId: ids.cust, items: lines, payments }), 'invoice');
+  const full = ok(await api().get(`/api/selling/invoices/${inv.id}`).set(as('owner', ids.w)), 'invoice full');
+  expect(Number(full.Items[0].qty)).toBe(1);
+  expect(Number(full.Items[0].rate)).toBe(before);
+  expect(full.quotationId).toBe(quote.id);
+  const paid = Object.fromEntries(full.Allocations.map(x => [x.CustomerReceipt.method, Number(x.amount)]));
+  expect(paid).toEqual({ cash: 100, card: 200, bank: a - 300 });
+  expect(ok(await api().get(`/api/selling/quotations/${quote.id}`).set(as('owner', ids.w)), 'q').status).toBe('accepted');
+
+  // A used quotation cannot be billed twice, and a cancelled invoice frees it again
+  expect((await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'wholesale', quotationId: quote.id, customerId: ids.cust, items: lines })).status).toBe(400);
+  ok(await api().post(`/api/selling/invoices/${inv.id}/cancel`).set(as('owner', ids.w)).send({ reason: 'test' }), 'cancel');
+  expect(ok(await api().get(`/api/selling/quotations/${quote.id}`).set(as('owner', ids.w)), 'q2').status).toBe('sent');
+
+  // Someone without price override still cannot type a different rate on a quoted line
+  const c = await api().post('/api/selling/preview').set(as('cashier', ids.w)).send({ saleType: 'wholesale', quotationId: quote.id, items: [{ ...lines[0], rate: 1 }] });
+  expect(c.status).toBe(403);
+  ok(await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.w)).send({ unitId: ids.box, priceType: 'wholesale', price: original }), 'restore');
+});
+
+test('retail and walk-in quotation: retail rate, name kept, billed only as retail', async () => {
+  const items = [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }];
+  expect((await api().post('/api/selling/quotations').set(as('head', ids.w)).send({ saleType: 'retail', items })).status).toBe(400); // no name
+  expect((await api().post('/api/selling/quotations').set(as('head', ids.w)).send({ items })).status).toBe(400); // wholesale needs a customer
+  const q = ok(await api().post('/api/selling/quotations').set(as('head', ids.w)).send({ saleType: 'retail', customerName: 'Walk Person', customerPhone: '0311', items }), 'walk-in quote');
+  const saved = ok(await api().get(`/api/selling/quotations/${q.id}`).set(as('head', ids.w)), 'open');
+  expect([saved.saleType, saved.customerName, saved.customerPhone, saved.Customer.isWalkIn]).toEqual(['retail', 'Walk Person', '0311', true]);
+  const retailRate = Number((await VariantPrice.findOne({ where: { variantId: ids.variant, unitId: ids.pcs, priceType: 'retail', warehouseId: null, effectiveTo: null } })).price);
+  expect(Number(saved.Items[0].rate)).toBe(retailRate);
+  const list = ok(await api().get('/api/selling/quotations?saleType=wholesale').set(as('head', ids.w)), 'list');
+  expect(list.some(x => x.id === q.id)).toBe(false);
+  expect((await api().post('/api/selling/invoices').set(as('head', ids.w)).send({ saleType: 'wholesale', customerId: ids.cust, quotationId: q.id, items })).status).toBe(400);
+  const inv = ok(await api().post('/api/selling/invoices').set(as('head', ids.w)).send({ saleType: 'retail', quotationId: q.id, customerName: 'Walk Person', items, payments: [{ method: 'cash', amount: 99999 }] }), 'bill');
+  const full = ok(await api().get(`/api/selling/invoices/${inv.id}`).set(as('head', ids.w)), 'invoice');
+  expect(full.customerName).toBe('Walk Person');
+  expect(full.quotationId).toBe(q.id);
+});
+
+test('credit page: totals, open invoices, clear part and full by invoice, history, branch limits', async () => {
+  const cust = ok(await api().post('/api/parties/customers').set(as('owner', ids.w)).send({ name: 'Credit Person', phone: '0312', customerType: 'wholesale', creditLimit: 900000, creditDays: 30, openingBalance: 500 }), 'cust');
+  const sell = async () => ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'wholesale', customerId: cust.id, items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }] }), 'sale');
+  const a = await sell();
+  const b = await sell();
+  const detail = async () => ok(await api().get(`/api/credit/${cust.id}`).set(as('owner', ids.w)), 'detail');
+  let d = await detail();
+  const each = d.invoices[0].due;
+  expect(d.invoices.map(i => i.docNo)).toEqual([a.docNo, b.docNo]);
+  expect(d.otherBalance).toBe(500);
+  expect(d.credit).toBe(each * 2 + 500);
+  const row = ok(await api().get('/api/credit').set(as('owner', ids.w)), 'list').rows.find(r => r.id === cust.id);
+  expect([row.credit, row.invoices, row.limitLeft]).toEqual([each * 2 + 500, 2, 900000 - (each * 2 + 500)]);
+
+  // A part of one invoice and the whole of the other, in one save
+  expect((await api().post('/api/credit/clear').set(as('owner', ids.w)).send({ customerId: cust.id, method: 'bank', items: [{ invoiceId: a.id, amount: each + 1 }] })).status).toBe(400);
+  const paid = ok(await api().post('/api/credit/clear').set(as('owner', ids.w)).send({ customerId: cust.id, method: 'bank', reference: 'TT1', items: [{ invoiceId: a.id, amount: 100 }, { invoiceId: b.id, amount: each }] }), 'clear');
+  expect(paid.receipts.length).toBe(1);
+  d = await detail();
+  expect(d.invoices.map(i => [i.docNo, i.due])).toEqual([[a.docNo, each - 100]]);
+  const last = d.history[d.history.length - 1];
+  expect(last.cleared.map(c => c.docNo).sort()).toEqual([a.docNo, b.docNo].sort());
+  expect([last.method, last.credit, last.balance]).toEqual(['bank', each + 100, each - 100 + 500]);
+
+  // Opening balance is paid separately and cannot be overpaid
+  expect((await api().post('/api/credit/clear').set(as('owner', ids.w)).send({ customerId: cust.id, onAccount: 501 })).status).toBe(400);
+  ok(await api().post('/api/credit/clear').set(as('owner', ids.w)).send({ customerId: cust.id, method: 'cash', onAccount: 500 }), 'opening');
+  d = await detail();
+  expect([d.otherBalance, d.invoices[0].due]).toEqual([0, each - 100]);
+
+  // A salesman of another branch sees nothing here and cannot clear this invoice; no right to post = refused
+  const otherId = (await Warehouse.findOne({ where: { code: 'RL2' } })).id;
+  expect(ok(await api().get(`/api/credit/${cust.id}`).set(as('otherHead', otherId)), 'other').invoices).toEqual([]);
+  expect((await api().post('/api/credit/clear').set(as('otherHead', otherId)).send({ customerId: cust.id, items: [{ invoiceId: a.id, amount: 1 }] })).status).toBe(403);
+  expect(ok(await api().get('/api/stock/check').set(as('owner', 'all')), 'check').problems).toEqual([]);
+});
+
+test('Admin works in one branch only and cannot make branches or change roles; gate pass of another branch is closed', async () => {
+  const admin = await makeUser('Branch Admin', 'radmin@test.local', '03130000011', 'admin', ids.w);
+  tok.branchAdmin = admin;
+  const otherId = (await Warehouse.findOne({ where: { code: 'RL2' } })).id;
+  expect((await api().get('/api/selling/invoices').set(as('branchAdmin', ids.w))).status).toBe(200);
+  expect((await api().get('/api/selling/invoices').set(as('branchAdmin', otherId))).status).toBe(403);
+  expect((await api().get('/api/selling/invoices').set(as('branchAdmin', 'all'))).status).toBe(403);
+  expect((await api().post('/api/warehouses').set(as('branchAdmin', ids.w)).send({ code: 'NOPE', name: 'Nope' })).status).toBe(403);
+  const inv = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'retail', items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }], payments: [{ method: 'cash', amount: 99999 }] }), 'sale');
+  const full = ok(await api().get(`/api/selling/invoices/${inv.id}`).set(as('owner', ids.w)), 'inv');
+  const pass = full.gatePasses[0].id;
+  expect((await api().get(`/api/gate-passes/${pass}`).set(as('branchAdmin', ids.w))).status).toBe(200);
+  expect((await api().get(`/api/gate-passes/${pass}`).set(as('otherHead', otherId))).status).toBe(403);
+});
+
+test('invoice search also finds the customer name and phone (used by New return)', async () => {
+  const inv = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'retail', customerName: 'Search Person', customerPhone: '03447770000', items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }], payments: [{ method: 'cash', amount: 99999 }] }), 'sale');
+  for (const q of ['Search Per', '0344777', inv.docNo]) {
+    const found = ok(await api().get(`/api/selling/invoices?search=${q}`).set(as('owner', ids.w)), 'search');
+    expect(found.rows.map(r => r.id)).toContain(inv.id);
+  }
+});
+
+test('a bill after 12 at night belongs to the new Pakistan date in lists and the dashboard', async () => {
+  const inv = ok(await api().post('/api/selling/invoices').set(as('owner', ids.w)).send({ saleType: 'retail', items: [{ variantId: ids.variant, unitId: ids.pcs, qty: 1 }], payments: [{ method: 'cash', amount: 99999 }] }), 'sale');
+  const night = new Date('2025-03-10T20:30:00Z'); // 11 March, 1:30 at night in Pakistan
+  await Invoice.update({ invoiceDate: night }, { where: { id: inv.id } });
+  await CustomerReceipt.update({ postedAt: night }, { where: { docNo: (await ReceiptAllocation.findOne({ where: { invoiceId: inv.id }, include: [CustomerReceipt] })).CustomerReceipt.docNo } });
+  const ids11 = ok(await api().get('/api/selling/invoices?from=2025-03-11&to=2025-03-11').set(as('owner', ids.w)), 'day 11').rows.map(r => r.id);
+  const ids10 = ok(await api().get('/api/selling/invoices?from=2025-03-10&to=2025-03-10').set(as('owner', ids.w)), 'day 10').rows.map(r => r.id);
+  expect(ids11).toContain(inv.id);
+  expect(ids10).not.toContain(inv.id);
+  const d11 = ok(await api().get('/api/analytics/dashboard?from=2025-03-11&to=2025-03-11').set(as('owner', ids.w)), 'dash 11');
+  expect(d11.total.salesBooked).toBeGreaterThan(0);
+  expect(d11.daily.map(x => String(x.day).slice(0, 10))).toEqual(['2025-03-11']);
+  expect(ok(await api().get('/api/analytics/dashboard?from=2025-03-10&to=2025-03-10').set(as('owner', ids.w)), 'dash 10').total.salesBooked).toBe(0);
+});
+
 test('every report answers for one warehouse and for all, with every grouping (MySQL 8 refuses loose GROUP BY)', async () => {
   const reportKeys = require('../routes/moreReports').keys;
   const direct = ['sales-register', 'profit-by-item', 'purchase-register', 'stock-summary', 'tax', 'expenses', 'gate-register'];
@@ -295,4 +430,14 @@ test('every report answers for one warehouse and for all, with every grouping (M
     if (dash.status !== 200) failed.push(`dashboard [${wh === 'all' ? 'all' : 'one'}]: ${dash.status}`);
   }
   expect(failed).toEqual([]);
+});
+
+test('a new price is in force the moment it is saved (no gap from rounding the time)', async () => {
+  for (let n = 0; n < 5; n += 1) {
+    const price = 1500 + n;
+    ok(await api().put(`/api/catalog/variants/${ids.variant}/prices`).set(as('owner', ids.w)).send({ unitId: ids.pcs, priceType: 'wholesale', price }), 'set');
+    const got = (await api().get(`/api/catalog/variants/${ids.variant}/price?unitId=${ids.pcs}&priceType=wholesale`).set(as('head', ids.w))).body;
+    expect(Number(got.price)).toBe(price);
+    await new Promise(r => setTimeout(r, 230)); // land on different parts of a second
+  }
 });

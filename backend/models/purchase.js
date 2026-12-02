@@ -45,6 +45,7 @@ const GoodsReceiptItem = define('GoodsReceiptItem', 'goods_receipt_items', {
   factor: { type: DataTypes.DECIMAL(12, 3), allowNull: false, defaultValue: 1 },
   receivedQty: T.qty(), acceptedQty: T.qty(), rejectedQty: T.qty(),
   acceptedQtyPcs: T.qty(),
+  bonusQty: T.qty(), // free goods inside acceptedQty (no charge; their cost is spread over the line)
   rejectReason: T.str(255),
   rate: T.money(), // per unit, from PO or entered
   unitCostPcs: T.cost(),
@@ -61,6 +62,7 @@ const PurchaseBill = define('PurchaseBill', 'purchase_bills', {
   paymentStatus: T.enum(['unpaid', 'partly_paid', 'paid'], 'unpaid'),
   matchStatus: T.enum(['matched', 'mismatch_pending', 'mismatch_approved'], 'matched'),
   isDirect: T.bool(false),
+  purchaseOrderId: T.fk(true), // the order this purchase was opened from, for reference only
   status: T.enum(['draft', 'posted', 'cancelled'], 'draft'),
   notes: T.text(),
 }, { indexes: docIndexes([{ fields: ['supplierId', 'paymentStatus'] }]) });
@@ -69,6 +71,7 @@ const PurchaseBillItem = define('PurchaseBillItem', 'purchase_bill_items', {
   purchaseBillId: T.fk(),
   goodsReceiptItemId: T.fk(true),
   ...lineQty(),
+  bonusQty: T.qty(), // free goods on top of qty (qtyPcs counts both)
   rate: T.money(), poRate: T.money(),
   discountPercent: T.pct(), taxPercent: T.pct(), taxAmount: T.money(), lineTotal: T.money(),
 }, { timestamps: false });

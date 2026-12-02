@@ -5,7 +5,7 @@ import { ScanLine, CheckCircle, XCircle, Printer } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, card, errMsg } from '../../components/ui';
-import { Table, Tabs, useLoad, qtyFmt, dateTimeFmt, Status, NeedWarehouse } from '../../components/erp/common';
+import { Table, Tabs, useLoad, qtyFmt, dateTimeFmt, Status, NeedWarehouse, printPage } from '../../components/erp/common';
 import LineEditor, { linesPayload } from '../../components/erp/LineEditor';
 
 const Gate = () => {
@@ -86,9 +86,9 @@ const Gate = () => {
               { label: 'Ref', key: 'refNo' }, { label: 'Party', key: 'partyName' }, { label: 'Vehicle', key: 'vehicleNo' }, { label: 'Status', render: r => <Status value={r.status} /> },
               { label: 'Verified', render: r => (r.verifiedAt ? `${r.Verifier?.name || ''} ${dateTimeFmt(r.verifiedAt)}` : '') },
               { label: '', render: r => (<div style={{ display: 'flex', gap: 6 }}>
-                <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={() => window.open(`/print/gatepass/${r.id}?layout=a5`, '_blank')}><Printer size={13} /></Button>
+                <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={() => printPage(`/print/gatepass/${r.id}`)}><Printer size={13} /></Button>
                 {r.type === 'returnable_out' && r.status === 'verified' && can('gatepass.verify') && <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={async () => { await erp.post(`/gate-passes/${r.id}/return`, {}); register.reload(); }}>Came back</Button>}
-                {['issued', 'rejected'].includes(r.status) && can('gatepass.cancel') && <Button variant="danger" style={{ padding: '4px 8px' }} onClick={async () => { await erp.post(`/gate-passes/${r.id}/cancel`, {}); register.reload(); }}>Cancel</Button>}
+                {['issued', 'rejected'].includes(r.status) && r.type !== 'shop_delivery' && can('gatepass.cancel') && <Button variant="danger" style={{ padding: '4px 8px' }} onClick={async () => { await erp.post(`/gate-passes/${r.id}/cancel`, {}); register.reload(); }}>Cancel</Button>}
               </div>) },
             ]} />
           </>

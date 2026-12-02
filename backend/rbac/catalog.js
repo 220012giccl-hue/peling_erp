@@ -84,6 +84,7 @@ const PERMISSIONS = [
   P('receipt.create', 'customers', 'create', 'Create customer receipt'),
   P('receipt.post', 'customers', 'approve', 'Post receipt (counts as revenue)'),
   P('receipt.reverse', 'customers', 'cancel', 'Reverse posted receipt', true),
+  P('credit.adjust', 'customers', 'approve', 'Take an open return off customer credit', true),
   // transfers
   P('transfer.request', 'transfer', 'create', 'Request stock transfer'),
   P('transfer.approve', 'transfer', 'approve', 'Approve stock transfer'),
@@ -95,6 +96,9 @@ const PERMISSIONS = [
   P('gatepass.issue', 'gatepass', 'create', 'Issue gate pass'),
   P('gatepass.verify', 'gatepass', 'approve', 'Verify gate pass at gate'),
   P('gatepass.cancel', 'gatepass', 'cancel', 'Cancel unverified gate pass'),
+  P('deliverypass.view', 'gatepass', 'view', 'See shopkeeper delivery passes'),
+  P('deliverypass.create', 'gatepass', 'create', 'Issue, edit and cancel shopkeeper delivery passes'),
+  P('deliverypass.bill', 'gatepass', 'approve', 'Make one invoice from delivery passes'),
   // cash
   P('cash.view', 'cash', 'view', 'See cash accounts'),
   P('cashbook.view', 'cash', 'view', 'See cash book'),
@@ -131,20 +135,21 @@ const HEAD_STAFF_RIGHTS = [
   'user.access.edit', 'user.deactivate', 'user.sessions.revoke',
 ];
 
+// Rights that act across all branches: only the Owner (and all-branch roles made by the Owner) keep them.
+const BRANCH_ONLY_EXCLUDED = ['dashboard.all', 'warehouse.manage', 'warehouse.edit', 'role.manage', 'settings.manage',
+  'price.manage', 'stock.viewAll', 'hr.manage', 'payroll.run', 'payroll.finalize'];
+
 // legacyRole keeps the old screens (which still use roleCheck on users.role) working.
 const ROLES = [
   { code: 'owner', name: 'Owner', rank: 100, scope: 'global', legacyRole: 'admin', permissions: ALL,
     description: 'Business owner. Has every right; cannot be edited.' },
-  { code: 'admin', name: 'Admin', rank: 90, scope: 'global', legacyRole: 'admin', permissions: ALL,
-    description: 'Runs the system for the owner: users, warehouses, roles, prices, approvals.' },
+  { code: 'admin', name: 'Admin', rank: 90, scope: 'warehouse', legacyRole: 'admin', permissions: ALL.filter(c => !BRANCH_ONLY_EXCLUDED.includes(c)),
+    description: 'Runs one branch: its staff, stock, sales and approvals. Only the Owner works across branches.' },
   { code: 'auditor', name: 'Auditor', rank: 80, scope: 'global', legacyRole: 'finance',
     permissions: [...new Set([...VIEW_ONLY, 'cost.view', 'profit.view', 'dashboard.all', 'stock.viewAll', 'sale.viewAll'])],
     description: 'Read-only access to all warehouses, including cost and profit.' },
   { code: 'wh_manager', name: 'Warehouse Manager', rank: 50, scope: 'warehouse', legacyRole: 'manager',
-    permissions: ALL.filter(c => ![
-      'dashboard.all', 'warehouse.manage', 'warehouse.edit', 'role.manage', 'settings.manage',
-      'price.manage', 'stock.viewAll', 'hr.manage', 'payroll.run', 'payroll.finalize',
-    ].includes(c)),
+    permissions: ALL.filter(c => !BRANCH_ONLY_EXCLUDED.includes(c)),
     description: 'Head of a warehouse. Approves within limits and manages own staff.' },
   { code: 'accountant', name: 'Accountant', rank: 40, scope: 'warehouse', legacyRole: 'finance',
     permissions: ['dashboard.view', 'warehouse.view', 'product.view', 'price.view', 'cost.view', 'profit.view',
@@ -161,9 +166,10 @@ const ROLES = [
     description: 'Purchase orders, purchase bills and returns.' },
   { code: 'salesman', name: 'Salesman', rank: 30, scope: 'warehouse', legacyRole: 'cashier',
     permissions: ['dashboard.view', 'product.view', 'price.view', 'stock.view', 'customer.view', 'customer.manage',
-      'sale.wholesale.create', 'sale.view', 'quotation.create', 'saleorder.create', 'receipt.create', 'report.sales'],
+      'sale.wholesale.create', 'sale.view', 'quotation.create', 'saleorder.create', 'receipt.create', 'report.sales',
+      'deliverypass.view', 'deliverypass.create', 'deliverypass.bill'],
     description: 'Wholesale quotations, orders and invoices.' },
-  { code: 'store_keeper', name: 'Store Keeper', rank: 20, scope: 'warehouse', legacyRole: 'inventory',
+  { code: 'store_keeper', name: 'Warehouse Keeper', rank: 20, scope: 'warehouse', legacyRole: 'inventory',
     permissions: ['dashboard.view', 'product.view', 'stock.view', 'stock.adjust.request', 'stock.count',
       'stock.movements.view', 'po.view', 'grn.create', 'transfer.request', 'transfer.dispatch',
       'transfer.receive', 'gatepass.view', 'gatepass.issue', 'report.stock'],
@@ -171,7 +177,7 @@ const ROLES = [
   { code: 'cashier', name: 'Cashier', rank: 20, scope: 'warehouse', legacyRole: 'cashier',
     permissions: ['dashboard.view', 'product.view', 'price.view', 'stock.view', 'customer.view',
       'sale.retail.create', 'sale.view', 'session.open', 'session.close', 'receipt.create', 'receipt.post',
-      'sreturn.create', 'report.sales'],
+      'sreturn.create', 'report.sales', 'deliverypass.view', 'deliverypass.create'],
     description: 'Retail counter billing and day close.' },
   { code: 'gate_keeper', name: 'Gate Keeper', rank: 10, scope: 'warehouse', legacyRole: 'operations',
     permissions: ['gatepass.view', 'gatepass.verify', 'report.gatepass'],
@@ -205,4 +211,4 @@ const DEFAULT_LIMITS = {
   cashier: { 'discount.retail.maxPercent': 2, 'receipt.backdate.maxDays': 0 },
 };
 
-module.exports = { PERMISSIONS, ROLES, LIMIT_KEYS, DEFAULT_LIMITS, HEAD_STAFF_RIGHTS };
+module.exports = { PERMISSIONS, ROLES, LIMIT_KEYS, DEFAULT_LIMITS, HEAD_STAFF_RIGHTS, BRANCH_ONLY_EXCLUDED };

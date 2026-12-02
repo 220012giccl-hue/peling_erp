@@ -1,0 +1,52 @@
+{
+  "businessName": "Ghousia Interior",
+  "tagline": "Your entire interior, in one place",
+  "about": "Ghousia Interior is a wholesale dealer of premium interior products: WPC and PVC wall panels, flooring, sheets and moldings. We serve dealers and businesses in Lahore, Islamabad, Faisalabad, Karachi and all over Pakistan, with professional WPC panel installation, free consultation and timely nationwide delivery.",
+  "brandColor": "#C9971C",
+  "email": "info@ghousiainterior.com.pk",
+  "products": [
+    { "name": "WPC Wall Panels", "text": "Flat and fluted panels in 6 in, 6.5 in and 8 in widths, 114 in long, from 8 mm to 25 mm." },
+    { "name": "WPVC / PS Panels", "text": "Imported panels: durable, moisture-resistant and lightweight." },
+    { "name": "PVC Wall Panels", "text": "10 in and 16 in panels, standard and H.D. Water-resistant and easy to maintain." },
+    { "name": "PVC Ceiling & Tiles", "text": "PVC ceiling 2 x 2, PVC tiles and PVC sheets." },
+    { "name": "SPC Flooring", "text": "Rigid, waterproof floors for homes and offices." },
+    { "name": "Wooden / WPC Flooring", "text": "The warm look of natural wood with easy care." },
+    { "name": "Vinyl Flooring", "text": "Durable vinyl floors in many designs." },
+    { "name": "Foam Board & Marble Sheets", "text": "4 x 8 ft sheets from 3 mm to 15 mm: white, marble and colours." },
+    { "name": "French Molding", "text": "Decorative molding for a timeless, elegant finish." },
+    { "name": "Installation Support", "text": "WPC panel installation at your site, free consultation and quotations." }
+  ],
+  "features": [
+    { "name": "Durable", "text": "WPC is built to last for a long time." },
+    { "name": "Waterproof", "text": "Moisture-proof panels for kitchens, washrooms and basements." },
+    { "name": "Fire resistant", "text": "Fire-retardant material that slows the spread of fire." },
+    { "name": "Easy installation", "text": "No heavy equipment needed; our team installs on site." },
+    { "name": "Eco-friendly", "text": "A nature-friendly material that supports sustainability." },
+    { "name": "Nationwide delivery", "text": "Timely delivery to dealers and businesses all over Pakistan." }
+  ],
+  "branches": [
+    {
+      "name": "Lahore Branch",
+      "address": "Shop No. 12, Ground Floor, Takbeer Tower, Cooper Road, Beadon Road, Lahore",
+      "contacts": [
+        { "name": "Muhammad Kamran", "phone": "0323-4040070" },
+        { "name": "Muhammad Bilal", "phone": "0323-4391447" }
+      ]
+    },
+    {
+      "name": "Karachi Branch",
+      "address": "Block 16, F.B. Area, Water Pump, Karachi",
+      "contacts": [
+        { "name": "Muhammad Nouman Baig", "phone": "0323-4915486" },
+        { "name": "PTCL", "phone": "021-36313202" }
+      ]
+    }
+  ],
+  "socials": {
+    "facebook": "https://www.facebook.com/ghousiainterior.com.pk",
+    "instagram": "https://www.instagram.com/ghousiainterior.com.pk",
+    "youtube": "https://www.youtube.com/@Ghousiainterior0086",
+    "tiktok": "https://www.tiktok.com/@ghousia.interior7",
+    "website": "https://www.ghousiainterior.com.pk"
+  }
+}
