@@ -98,12 +98,12 @@ export default function AttendanceKiosk({ open, onClose }) {
         )}
 
         <form onSubmit={submit} autoComplete="off">
-          <label className="ak-label" htmlFor="ak-login">Email, phone or username</label>
+          <label className="ak-label" htmlFor="ak-login">Email, phone, username or employee code</label>
           <div className="ak-input">
             <User size={17} />
             <input id="ak-login" ref={loginRef} required autoComplete="off" value={login} onChange={e => setLogin(e.target.value)} />
           </div>
-          <label className="ak-label" htmlFor="ak-pass">Password</label>
+          <label className="ak-label" htmlFor="ak-pass">Password or attendance PIN</label>
           <div className="ak-input">
             <Lock size={17} />
             <input id="ak-pass" type={showPass ? 'text' : 'password'} required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />

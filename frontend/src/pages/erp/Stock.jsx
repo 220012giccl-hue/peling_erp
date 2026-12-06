@@ -1,15 +1,17 @@
 // Stock per warehouse (box + pcs), item ledger, adjustments and physical counts.
 import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
-import { Page, Button, Field, Modal, Notice, inputStyle, errMsg, Badge } from '../../components/ui';
-import { Download } from 'lucide-react';
-import { Table, Tabs, useLoad, money, qtyFmt, dateTimeFmt, Status, ItemPicker, unitsOf, NeedWarehouse, localDay } from '../../components/erp/common';
+import { Page, Button, Field, Modal, Notice, inputStyle, errMsg, Badge, card } from '../../components/ui';
+import { Download, ArrowLeft } from 'lucide-react';
+import { Table, Tabs, useLoad, money, qtyFmt, dateTimeFmt, Status, ItemPicker, unitsOf, NeedWarehouse, localDay, useUrlTab } from '../../components/erp/common';
 import { writeBook } from '../../components/erp/xlsx';
 
-const Stock = () => {
+// entry = 'adjust' (/stock/quick-adjust) or 'count' (/stock/count/new): the form on its own page.
+const Stock = ({ entry = null }) => {
   const { can } = useAuth();
-  const [tab, setTab] = useState('stock');
+  const [tab, setTab] = useUrlTab('stock');
   const [lowOnly, setLowOnly] = useState(false);
   const [filter, setFilter] = useState('');
   const stock = useLoad(() => erp.get('/stock', lowOnly ? { low: 1 } : {}).then(r => r.data), [lowOnly]);
@@ -17,11 +19,13 @@ const Stock = () => {
   const ledger = useLoad(() => (ledgerFor ? erp.get('/stock/movements', { variantId: ledgerFor.variantId }).then(r => r.data) : Promise.resolve([])), [ledgerFor]);
   const adjustments = useLoad(() => (tab === 'adjust' ? erp.get('/stock/adjustments').then(r => r.data) : Promise.resolve([])), [tab]);
   const counts = useLoad(() => (tab === 'count' ? erp.get('/stock/counts').then(r => r.data) : Promise.resolve([])), [tab]);
-  const [lines, setLines] = useState(null); // adjustment or count form
-  const [mode, setMode] = useState('adjust');
+  const [lines, setLines] = useState(entry ? [] : null); // adjustment or count form
+  const mode = entry || 'adjust';
   const [reason, setReason] = useState('damage');
   const [notes, setNotes] = useState('');
-  const [msg, setMsg] = useState(null);
+  const navigate = useNavigate();
+  const [msg, setMsg] = useState(() => { const t = new URLSearchParams(window.location.search).get('saved'); return t ? { type: 'success', text: t } : null; });
+  const canCost = can('cost.view');
 
   const rows = (stock.data || []).filter(r => !filter || `${r.ProductVariant?.Product?.name} ${r.ProductVariant?.sizeLabel} ${r.ProductVariant?.sku}`.toLowerCase().includes(filter.toLowerCase()));
   const totalValue = rows.reduce((a, r) => a + Number(r.stockValue || 0), 0);
@@ -44,17 +48,49 @@ const Stock = () => {
     try {
       if (mode === 'adjust') {
         const r = await erp.post('/stock/adjustments', { reason, notes, items: lines.map(l => ({ variantId: l.variant.id, unitId: l.unitId, qty: Number(l.qty) })) });
-        setMsg({ type: 'success', text: r.data.status === 'approved' ? `Adjustment ${r.data.docNo} applied` : `Adjustment ${r.data.docNo} sent for approval` });
-        adjustments.reload();
+        navigate(`/stock?tab=adjust&saved=${encodeURIComponent(r.data.status === 'approved' ? `Adjustment ${r.data.docNo} applied` : `Adjustment ${r.data.docNo} sent for approval`)}`);
       } else {
         const r = await erp.post('/stock/counts', { notes, items: lines.map(l => ({ variantId: l.variant.id, countedQty: Number(l.counted) * (l.units.find(u => u.unitId === l.unitId)?.factor || 1) })) });
-        setMsg({ type: 'success', text: `Count ${r.data.docNo} sent for approval` });
-        counts.reload();
+        navigate(`/stock?tab=count&saved=${encodeURIComponent(`Count ${r.data.docNo} sent for approval`)}`);
       }
-      setLines(null);
-      stock.reload();
-    } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); }
+    } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); window.scrollTo({ top: 0, behavior: 'smooth' }); }
   };
+
+  if (entry) {
+    return (
+      <Page title={mode === 'adjust' ? 'Quick stock adjustment' : 'Physical stock count'}
+        subtitle={mode === 'adjust' ? 'Add (+) or remove (-) stock with a reason. It goes for approval unless you may approve it yourself.' : 'Enter what is on the shelf. The difference is applied after approval.'}
+        actions={<Button variant="ghost" onClick={() => navigate(`/stock?tab=${mode}`)}><ArrowLeft size={15} /> Back to {mode === 'adjust' ? 'adjustments' : 'counts'}</Button>}>
+        <NeedWarehouse>
+          {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
+          <div data-testid="stock-entry" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 900 }}>
+            {mode === 'adjust' && (
+              <Field label="Reason">
+                <select style={inputStyle} value={reason} onChange={e => setReason(e.target.value)}>
+                  {['damage', 'breakage', 'lost', 'found', 'correction', 'other'].map(r => <option key={r} value={r}>{r[0].toUpperCase() + r.slice(1)}</option>)}
+                </select>
+              </Field>
+            )}
+            <ItemPicker onPick={addLine} />
+            {lines.map((l, i) => (
+              <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 8, alignItems: 'center' }}>
+                <span style={{ fontWeight: 700 }}>{l.variant.Product?.name} · {l.variant.sizeLabel}</span>
+                <select style={inputStyle} value={l.unitId} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, unitId: e.target.value } : x)))}>
+                  {l.units.map(u => <option key={u.unitId} value={u.unitId}>{u.code}</option>)}
+                </select>
+                {mode === 'adjust'
+                  ? <input type="number" placeholder="+ add / - remove" style={inputStyle} value={l.qty} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+                  : <input type="number" min="0" placeholder="counted" style={inputStyle} value={l.counted} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, counted: e.target.value } : x)))} />}
+                <Button variant="ghost" onClick={() => setLines(lines.filter((_, j) => j !== i))}>×</Button>
+              </div>
+            ))}
+            <Field label="Notes"><input style={inputStyle} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}><Button variant="ghost" onClick={() => navigate(`/stock?tab=${mode}`)}>Cancel</Button><Button data-testid="stock-entry-save" disabled={!lines.length} onClick={submit}>{mode === 'adjust' ? 'Save adjustment' : 'Submit count'}</Button></div>
+          </div>
+        </NeedWarehouse>
+      </Page>
+    );
+  }
 
   return (
     <Page title="Stock" subtitle="Stock of the selected warehouse. All quantities are kept in pieces and shown as boxes + pieces.">
@@ -89,16 +125,39 @@ const Stock = () => {
       {(tab === 'adjust' || tab === 'count') && (
         <NeedWarehouse>
           <div style={{ marginBottom: 14 }}>
-            <Button onClick={() => { setMode(tab); setLines([]); setNotes(''); }}>{tab === 'adjust' ? 'New adjustment' : 'New count'}</Button>
+            {tab === 'adjust' ? (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {can('stock.adjust.request') && <Button data-testid="new-adjustment" onClick={() => navigate('/stock/adjustments/new')}>New adjustment</Button>}
+                {can('stock.adjust.request') && <Button variant="ghost" onClick={() => navigate('/stock/quick-adjust')}>Quick +/- adjustment</Button>}
+              </div>
+            ) : <Button data-testid="new-count" onClick={() => navigate('/stock/count/new')}>New count</Button>}
           </div>
           {tab === 'adjust' ? (
-            <Table rows={adjustments.data || []} columns={[
-              { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateTimeFmt(r.date) }, { label: 'Reason', key: 'reason' },
-              { label: 'Items', render: r => r.Items.map(i => <div key={i.id}>{i.ProductVariant?.Product?.name} {i.ProductVariant?.sizeLabel}</div>) },
-              { label: 'Qty', align: 'right', render: r => r.Items.map(i => <div key={i.id}><b>{Number(i.qtyPcs) > 0 ? '+' : ''}{qtyFmt(i.qtyPcs)}</b> pcs</div>) },
-              ...(can('cost.view') ? [{ label: 'Value', align: 'right', render: r => money(r.totalValue) }] : []),
-              { label: 'Status', render: r => <Status value={r.status} /> },
-            ]} />
+            <>
+              {canCost && (adjustments.data || []).length > 0 && (() => {
+                const ok = (adjustments.data || []).filter(r => r.status === 'approved');
+                const val = (r, sign) => (r.mode === 'physical' ? Number(sign > 0 ? r.gainValue : r.lossValue)
+                  : r.Items.filter(i => Math.sign(Number(i.qtyPcs)) === sign).reduce((a, i) => a + Number(i.lineValue || 0), 0));
+                const g = ok.reduce((a, r) => a + val(r, 1), 0); const l = ok.reduce((a, r) => a + val(r, -1), 0);
+                return <div data-testid="adj-summary" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', marginBottom: 12, fontWeight: 800, fontSize: 13 }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Approved adjustments in this list:</span>
+                  <span style={{ color: '#15803d' }}>Gain Rs {money(g)}</span><span style={{ color: '#b91c1c' }}>Loss Rs {money(l)}</span>
+                  <span>Net {g - l >= 0 ? '+' : '−'} Rs {money(Math.abs(g - l))}</span>
+                </div>;
+              })()}
+              <Table rows={adjustments.data || []} onRow={r => navigate(`/stock/adjustments/${r.id}`)} columns={[
+                { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateTimeFmt(r.date) },
+                { label: 'Reason', wrap: true, render: r => <div style={{ maxWidth: 260 }}><b style={{ textTransform: 'capitalize' }}>{String(r.reason || '').replace(/_/g, ' ')}</b>{r.notes && <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600 }}>{r.notes}</div>}</div> },
+                { label: 'Items', render: r => r.Items.map(i => <div key={i.id}>{i.ProductVariant?.Product?.name} {i.ProductVariant?.sizeLabel}</div>) },
+                { label: 'System → physical', align: 'right', render: r => r.Items.map(i => <div key={i.id}>{r.mode === 'physical' ? `${qtyFmt(i.systemQty)} → ${qtyFmt(i.physicalQty)}` : '—'}</div>) },
+                { label: 'Difference', align: 'right', render: r => r.Items.map(i => <div key={i.id} style={{ color: Number(i.qtyPcs) > 0 ? '#15803d' : '#b91c1c' }}><b>{Number(i.qtyPcs) > 0 ? '+' : ''}{qtyFmt(i.qtyPcs)}</b> pcs</div>) },
+                ...(canCost ? [
+                  { label: 'Gain', align: 'right', render: r => <span style={{ color: '#15803d', fontWeight: 800 }}>{money(r.mode === 'physical' ? r.gainValue : r.Items.filter(i => Number(i.qtyPcs) > 0).reduce((a, i) => a + Number(i.lineValue || 0), 0))}</span> },
+                  { label: 'Loss', align: 'right', render: r => <span style={{ color: '#b91c1c', fontWeight: 800 }}>{money(r.mode === 'physical' ? r.lossValue : r.Items.filter(i => Number(i.qtyPcs) < 0).reduce((a, i) => a + Number(i.lineValue || 0), 0))}</span> },
+                ] : []),
+                { label: 'Status', render: r => <Status value={r.status} /> },
+              ]} />
+            </>
           ) : (
             <Table rows={counts.data || []} columns={[
               { label: 'No.', key: 'docNo' }, { label: 'Date', render: r => dateTimeFmt(r.date) },
@@ -119,34 +178,6 @@ const Stock = () => {
         ]} />
       </Modal>
 
-      <Modal open={!!lines} onClose={() => setLines(null)} title={mode === 'adjust' ? 'Stock adjustment' : 'Physical stock count'} width={760}>
-        {lines && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            {mode === 'adjust' && (
-              <Field label="Reason">
-                <select style={inputStyle} value={reason} onChange={e => setReason(e.target.value)}>
-                  {['damage', 'breakage', 'lost', 'found', 'correction', 'other'].map(r => <option key={r}>{r}</option>)}
-                </select>
-              </Field>
-            )}
-            <ItemPicker onPick={addLine} />
-            {lines.map((l, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr auto', gap: 8, alignItems: 'center' }}>
-                <span style={{ fontWeight: 700 }}>{l.variant.Product?.name} · {l.variant.sizeLabel}</span>
-                <select style={inputStyle} value={l.unitId} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, unitId: e.target.value } : x)))}>
-                  {l.units.map(u => <option key={u.unitId} value={u.unitId}>{u.code}</option>)}
-                </select>
-                {mode === 'adjust'
-                  ? <input type="number" placeholder="+ add / - remove" style={inputStyle} value={l.qty} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
-                  : <input type="number" min="0" placeholder="counted" style={inputStyle} value={l.counted} onChange={e => setLines(lines.map((x, j) => (j === i ? { ...x, counted: e.target.value } : x)))} />}
-                <Button variant="ghost" onClick={() => setLines(lines.filter((_, j) => j !== i))}>×</Button>
-              </div>
-            ))}
-            <Field label="Notes"><input style={inputStyle} value={notes} onChange={e => setNotes(e.target.value)} /></Field>
-            <Button disabled={!lines.length} onClick={submit}>{mode === 'adjust' ? 'Save adjustment' : 'Submit count'}</Button>
-          </div>
-        )}
-      </Modal>
     </Page>
   );
 };

@@ -2,11 +2,11 @@
 // Prices and totals come from the server preview; the server checks limits again on save.
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Trash2, PauseCircle, PlayCircle, Printer, UserPlus } from 'lucide-react';
+import { Trash2, PauseCircle, PlayCircle, Printer, UserPlus, Eye } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Button, Field, Modal, Notice, inputStyle, card, errMsg, Badge } from '../ui';
-import { ItemPicker, unitsOf, money, qtyFmt, ApprovalPrompt, approvalKey, NeedWarehouse, useLoad, printPage } from './common';
+import { ItemPicker, unitsOf, money, qtyFmt, ApprovalPrompt, approvalKey, NeedWarehouse, useLoad, printPage, viewPage } from './common';
 import { tableKeyNav } from './keynav';
 import NewCustomerModal from './NewCustomerModal';
 
@@ -285,12 +285,13 @@ const SaleScreen = ({ saleType, quote, onQuoteClosed }) => {
             {(done.warnings || []).map((w, i) => <Notice key={i} type="warn">{w}</Notice>)}
             {done.gatePass && <Notice type="success">Gate pass {done.gatePass.docNo} printed with the bill.</Notice>}
             <Button style={{ justifyContent: 'center', padding: 14 }} onClick={() => printPage(`/print/invoice/${done.id}`)}><Printer size={15} /> Print again (bill + gate pass)</Button>
+            <Button variant="ghost" data-testid="sale-view" style={{ justifyContent: 'center' }} onClick={() => viewPage(`/print/invoice/${done.id}`)}><Eye size={15} /> View bill</Button>
             <div style={{ display: 'flex', gap: 6 }}>
               {['thermal80', 'a5', 'a4'].map(layout => (
                 <Button key={layout} variant="ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={() => printPage(`/print/invoice/${done.id}?layout=${layout}`)}>{layout === 'thermal80' ? 'Slip' : layout.toUpperCase()}</Button>
               ))}
             </div>
-            <Button variant="ghost" style={{ justifyContent: 'center' }} onClick={() => navigate(`/invoices?open=${done.id}`)}>Open invoice</Button>
+            <Button variant="ghost" style={{ justifyContent: 'center' }} onClick={() => navigate(`/invoices/${done.id}`)}>Open invoice</Button>
             <Button variant="theme" style={{ justifyContent: 'center' }} onClick={() => setDone(null)}>New sale</Button>
           </div>
         )}

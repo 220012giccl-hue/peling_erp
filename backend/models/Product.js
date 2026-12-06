@@ -45,7 +45,7 @@ const Product = sequelize.define('Product', {
   // Multi-warehouse catalog (price/costPrice/stock above are legacy; real values live in
   // product_variants / variant_prices / warehouse_stock)
   code: { type: DataTypes.STRING(30), allowNull: true, unique: true },
-  itemType: { type: DataTypes.ENUM('paneling', 'hardware', 'service'), allowNull: true },
+  itemType: { type: DataTypes.STRING(40), allowNull: true }, // paneling, hardware or a type the owner adds
   brandId: { type: DataTypes.UUID, allowNull: true },
   material: { type: DataTypes.STRING(40) },
   designName: { type: DataTypes.STRING(80) },

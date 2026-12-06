@@ -45,7 +45,7 @@ const TOURS = {
     key: 'wholesale', ready: S('tabs'),
     steps: [
       { title: 'Wholesale', body: 'Invoices for registered customers at wholesale prices, by the box, with credit within their limit. Goods leave later with a gate pass.' },
-      { sel: S('tabs'), title: 'Invoice, quotation or order', body: '"New invoice" bills now. "Quotations" are price offers and "Sale orders" are bookings that become invoices when goods are ready. Both have View and Print in their lists.' },
+      { sel: S('tabs'), title: 'Invoice or quotation', body: '"New invoice" bills now. "Quotations" are price offers; open one and press Make invoice to bill it. The list has View and Print.' },
       { sel: S('sale-customer'), title: 'Customer is required', body: 'Search by name, shop or phone. The balance and credit limit show once picked, so you know how much credit is left. Not in the list? "New customer" adds them here, if your role allows it.' },
       { sel: S('sale-search'), title: 'Add items', body: 'Scan or search a size; the wholesale unit (box) is chosen by default. Arrow keys and Enter work here too.' },
       { sel: S('sale-lines'), title: 'Lines', body: 'Quantity, rate (if you may override it) and discount per line. Selling below cost or above your discount limit needs an approval.' },
@@ -104,16 +104,16 @@ const TOURS = {
       { title: 'Stock', body: 'What is on the shelf in the selected warehouse. Quantities are kept in pieces and shown as boxes + pieces.' },
       { sel: S('tabs'), title: 'Adjustments and counts', body: '"Adjustments" add or remove pieces with a reason (damage, found). "Stock count" enters what was counted; differences go for approval before stock changes.' },
       { sel: S('stock-filter'), title: 'Filter', body: 'Search an item or SKU, or tick "Low stock only" to see sizes under their reorder level.' },
-      { sel: S('table'), title: 'Rows', body: '"Reserved" is booked on confirmed sale orders, "In transit" is on its way from another branch. Click a row to open the item ledger with every movement.', tip: 'Average cost and value show only with the cost right.' },
+      { sel: S('table'), title: 'Rows', body: '"Reserved" is stock held for an order, "In transit" is on its way from another branch. Click a row to open the item ledger with every movement.', tip: 'Average cost and value show only with the cost right.' },
     ],
   },
   '/purchases': {
     key: 'purchases', ready: S('tabs'),
     steps: [
-      { title: 'Purchases', body: 'Buying from suppliers in four steps: purchase order, goods received, bill, payment. Returns and the supplier list are here too.' },
-      { sel: S('tabs'), title: 'The flow', body: 'Order → Goods received (GRN) → Bill → Payment. A PO above your limit waits for approval; a GRN needs approval before stock goes up; a bill can be entered from GRNs or as a direct purchase.' },
-      { sel: S('page-actions'), title: 'Buttons change with the tab', body: 'New purchase order, direct purchase, purchase return, pay supplier or add/import suppliers, depending on the tab you are on.', tip: 'Freight and labour on a purchase go to expenses, never into the item cost.' },
-      { sel: S('table'), title: 'Documents', body: 'Each row shows the status and the next action: Receive, Approve, Post. Click a supplier row to open their ledger.' },
+      { title: 'Purchases', body: 'Purchase orders, purchases (stock in), returns to suppliers and the supplier list. Supplier payments are in Expenses & cash.' },
+      { sel: S('tabs'), title: 'The flow', body: 'Purchase order (only a document, rate from the last purchase) → Purchase (stock goes up, the supplier account changes) → Return if needed.' },
+      { sel: S('page-actions'), title: 'Buttons change with the tab', body: 'New purchase order, new purchase, purchase return or add/import suppliers, depending on the tab you are on.', tip: 'Freight and labour on a purchase go to expenses, never into the item cost.' },
+      { sel: S('table'), title: 'Documents', body: 'Each row shows the document, its items and status. Click a supplier row to open their ledger.' },
     ],
   },
   '/transfers': {
@@ -134,12 +134,28 @@ const TOURS = {
       { sel: S('table'), title: 'Every pass', body: 'Who verified it and when, print it again, mark a returnable as back, or cancel an unused pass.' },
     ],
   },
+  '/expenses': {
+    key: 'expenses', ready: S('tabs'),
+    steps: [
+      { title: 'Expenses', body: 'Every expense with its head (Medical, Lunch, Rent...). Pick the dates to see how much was spent in that time.' },
+      { sel: S('tabs'), title: 'Tabs', body: '"Expense list" with the date / head filters and totals; "Expense heads" to add, rename or remove a head.' },
+      { sel: S('page-actions'), title: 'Add expense', body: 'Opens the expense page: pick the head, write the amount. Above your limit it waits for approval.' },
+    ],
+  },
+  '/staff': {
+    key: 'staff', ready: S('tabs'),
+    steps: [
+      { title: 'Staff & payroll', body: 'Employees, daily attendance, leaves and the monthly pay worked out from attendance, leaves and overtime.' },
+      { sel: S('tabs'), title: 'Tabs', body: '"Employees", "Daily attendance" (correct a time or mark absent), "Leaves", "Payroll" (open a row for the payslip) and the "Payroll rules".' },
+      { sel: S('page-actions'), title: 'Add employee', body: 'Employee only (attendance with code + PIN on the Attendance screen) or with sign-in (sign-in and sign-out mark the attendance).' },
+    ],
+  },
   '/cash': {
     key: 'cash', ready: S('tabs'),
     steps: [
       { title: 'Cash & expenses', body: 'Each branch keeps its own cash in hand and bank accounts. Every receipt, payment and expense writes a line in the cash book.' },
-      { sel: S('tabs'), title: 'Tabs', body: '"Accounts" and balances, the "Cash book" by date, "Expenses" and the counter "Day close" sessions with their differences.' },
-      { sel: S('page-actions'), title: 'Add', body: 'Add an expense (above your limit it waits for approval and "Pay") or a new bank account for this branch.' },
+      { sel: S('tabs'), title: 'Tabs', body: '"Accounts" and balances, the "Cash book" by date, the counter "Day close" sessions and supplier payments. Expenses have their own screen in the menu.' },
+      { sel: S('page-actions'), title: 'Add', body: 'Add a new bank account for this branch.' },
       { sel: S('table'), title: 'Rows', body: 'Balances here are the sum of posted entries; nothing is typed in by hand.' },
     ],
   },

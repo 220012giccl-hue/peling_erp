@@ -42,6 +42,10 @@ const StockAdjustment = define('StockAdjustment', 'stock_adjustments', {
   notes: T.text(),
   status: T.enum(['pending_approval', 'approved', 'rejected', 'cancelled'], 'pending_approval'),
   totalValue: T.money(),
+  // 'physical': lines carry system qty and the physically counted qty; the difference is the adjustment.
+  mode: { type: DataTypes.STRING(10), allowNull: true },
+  gainValue: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0 }, // value of pieces found (at purchase cost)
+  lossValue: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0 }, // value of pieces missing
   approvedBy: T.fk(true),
   approvedAt: T.date(),
 }, { indexes: docIndexes() });
@@ -55,6 +59,10 @@ const StockAdjustmentItem = define('StockAdjustmentItem', 'stock_adjustment_item
   qtyPcs: { type: DataTypes.DECIMAL(14, 3), allowNull: false },
   unitCost: T.cost(),
   lineValue: T.money(),
+  systemQty: { type: DataTypes.DECIMAL(14, 3), allowNull: true }, // pcs in the system when entered (physical mode)
+  physicalQty: { type: DataTypes.DECIMAL(14, 3), allowNull: true }, // pcs counted
+  diffValue: { type: DataTypes.DECIMAL(14, 2), allowNull: false, defaultValue: 0 }, // + gain / - loss
+  lineReason: { type: DataTypes.STRING(255), allowNull: true },
 }, { timestamps: false });
 
 const StockCount = define('StockCount', 'stock_counts', {

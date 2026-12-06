@@ -53,12 +53,70 @@ router.get('/book', permit('cashbook.view'), handle(async (req) => {
 
 // ---------------- expenses ----------------
 router.get('/expense-categories', permit.any(['expense.create', 'cash.view']), handle(() => ExpenseCategory.findAll({ order: [['name', 'ASC']] })));
-router.post('/expense-categories', permit('expense.approve'), handle((req) => ExpenseCategory.create({ name: req.body.name, nature: req.body.nature || 'indirect' })));
+// Expense heads (medical, lunch, rent ...): the Owner / approvers add, rename and remove unused ones.
+const headName = (v) => String(v || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+async function assertHeadFree(name, ownId) {
+  const other = await ExpenseCategory.findOne({ where: { name, ...(ownId ? { id: { [Op.ne]: ownId } } : {}) } });
+  if (other) throw fail(`Expense head "${name}" already exists`);
+}
+router.post('/expense-categories', permit('expense.approve'), handle(async (req) => {
+  const name = headName(req.body.name);
+  if (!name) throw fail('Enter the name of the expense head');
+  await assertHeadFree(name);
+  return ExpenseCategory.create({ name, nature: req.body.nature === 'direct' ? 'direct' : 'indirect' });
+}));
+router.put('/expense-categories/:id', permit('expense.approve'), handle(async (req) => {
+  const cat = await ExpenseCategory.findByPk(req.params.id);
+  if (!cat) throw fail('Expense head not found', 404);
+  const name = headName(req.body.name);
+  if (!name) throw fail('Enter the name of the expense head');
+  await assertHeadFree(name, cat.id);
+  await cat.update({ name, ...(req.body.nature ? { nature: req.body.nature === 'direct' ? 'direct' : 'indirect' } : {}) });
+  return cat;
+}));
+router.delete('/expense-categories/:id', permit('expense.approve'), handle(async (req) => {
+  const cat = await ExpenseCategory.findByPk(req.params.id);
+  if (!cat) throw fail('Expense head not found', 404);
+  if (cat.isSystem) throw fail('This head is used by the system and cannot be removed');
+  const used = await Expense.count({ where: { categoryId: cat.id } });
+  if (used) throw fail(`"${cat.name}" has ${used} expense(s) and cannot be removed. Rename it instead.`);
+  await cat.destroy();
+  return { ok: true };
+}));
 
-router.get('/expenses', permit.any(['expense.create', 'expense.approve', 'cash.view']), handle(async (req) => {
+// Filters: status, categoryId, from / to (expense date, YYYY-MM-DD).
+function expenseWhere(req) {
   const where = { ...scopeWhere(req), docNo: { [Op.ne]: null } };
   if (req.query.status) where.status = req.query.status;
-  return Expense.findAll({ where, include: [ExpenseCategory, { model: CashAccount, attributes: ['name'] }, { model: Warehouse, attributes: ['code'] }], order: [['date', 'DESC']], ...page(req) });
+  if (req.query.categoryId) where.categoryId = req.query.categoryId;
+  const day = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : null);
+  const from = day(req.query.from); const to = day(req.query.to);
+  if (from || to) where.date = { ...(from ? { [Op.gte]: from } : {}), ...(to ? { [Op.lte]: to } : {}) };
+  return where;
+}
+
+router.get('/expenses', permit.any(['expense.create', 'expense.approve', 'cash.view']), handle(async (req) => (
+  Expense.findAll({ where: expenseWhere(req), include: [ExpenseCategory, { model: CashAccount, attributes: ['name'] }, { model: Warehouse, attributes: ['code'] }, { model: User, attributes: ['name'] }], order: [['date', 'DESC'], ['createdAt', 'DESC']], ...page(req) })
+)));
+
+// Totals for the same filters: paid (approved) and waiting, and per head. Rejected ones are left out.
+router.get('/expenses/summary', permit.any(['expense.create', 'expense.approve', 'cash.view']), handle(async (req) => {
+  const where = expenseWhere(req);
+  const rows = await Expense.findAll({ where: { ...where, status: where.status || { [Op.ne]: 'rejected' } }, attributes: ['categoryId', 'category', 'status', 'amount', 'taxAmount'], raw: true });
+  const amt = (r) => toP(r.amount) + toP(r.taxAmount || 0);
+  const heads = {};
+  let paidP = 0; let pendingP = 0;
+  for (const r of rows) {
+    if (r.status === 'approved') paidP += amt(r); else pendingP += amt(r);
+    const k = r.categoryId || r.category;
+    heads[k] ||= { categoryId: r.categoryId, name: r.category, amountP: 0, count: 0 };
+    heads[k].amountP += amt(r); heads[k].count += 1;
+  }
+  // Current head names (a head may have been renamed after the expense was entered).
+  const cats = await ExpenseCategory.findAll({ where: { id: Object.values(heads).map(h => h.categoryId).filter(Boolean) }, attributes: ['id', 'name'], raw: true });
+  const nameOf = Object.fromEntries(cats.map(c => [c.id, c.name]));
+  const byHead = Object.values(heads).sort((a, b) => b.amountP - a.amountP || String(nameOf[a.categoryId] || a.name).localeCompare(String(nameOf[b.categoryId] || b.name))).map(h => ({ categoryId: h.categoryId, name: nameOf[h.categoryId] || h.name, amount: fromP(h.amountP), count: h.count }));
+  return { total: fromP(paidP + pendingP), paid: fromP(paidP), pending: fromP(pendingP), count: rows.length, byHead };
 }));
 
 async function payExpense(exp, userId, cashAccountId, t) {

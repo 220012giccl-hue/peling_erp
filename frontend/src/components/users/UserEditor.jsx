@@ -2,7 +2,7 @@
 // Each tab is enabled only when the server says this person may manage the user (user.manage flags).
 import React, { useEffect, useState } from 'react';
 import { usersAPI, rolesAPI } from '../../api';
-import { Button, Field, Badge, Modal, Notice, inputStyle, errMsg } from '../ui';
+import { Button, Field, Badge, Modal, Notice, inputStyle, errMsg, card } from '../ui';
 import { AssignmentsEditor, TempPasswordModal } from './shared';
 
 const TABS = [
@@ -10,7 +10,8 @@ const TABS = [
   ['status', 'Status & sessions'], ['preview', 'What can they do?'], ['history', 'History'],
 ];
 
-const UserEditor = ({ userId, roles, warehouses, onClose, onChanged }) => {
+// asPage: shown inside a page (/users/:id) instead of a window.
+const UserEditor = ({ userId, roles, warehouses, onClose, onChanged, asPage = false }) => {
   const [u, setU] = useState(null);
   const [tab, setTab] = useState('profile');
   const [notice, setNotice] = useState(null);
@@ -60,7 +61,7 @@ const UserEditor = ({ userId, roles, warehouses, onClose, onChanged }) => {
   const readOnly = text => <Notice type="info">{text}</Notice>;
 
   return (
-    <Modal open onClose={onClose} title={u.name} width={820}>
+    <Wrap asPage={asPage} onClose={onClose} title={u.name}>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
         {u.isOwner && <Badge bg="#fef3c7" color="#b45309">Owner</Badge>}
         {!u.isActive && <Badge bg="#fee2e2" color="#b91c1c">Inactive</Badge>}
@@ -228,16 +229,20 @@ const UserEditor = ({ userId, roles, warehouses, onClose, onChanged }) => {
           {history.length === 0 && <div style={{ color: 'var(--text-muted)' }}>No changes recorded.</div>}
           {history.map(h => (
             <div key={h.id} style={{ padding: '8px 0', borderBottom: '1px solid var(--border-main)', fontSize: 13 }}>
-              <div><b>{h.action.replace(/_/g, ' ').toLowerCase()}</b> by {h.User?.name || 'system'} · {new Date(h.createdAt).toLocaleString()}</div>
-              {h.newValue && <div style={{ color: 'var(--text-muted)', fontFamily: 'monospace', fontSize: 11, wordBreak: 'break-all' }}>{h.newValue}</div>}
+              <div><b>{h.title || h.action.replace(/_/g, ' ').toLowerCase()}</b> <span style={{ color: 'var(--text-muted)' }}>by {h.User?.name || 'system'} · {new Date(h.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span></div>
+              {(h.details || []).map((d, i) => <div key={i} style={{ color: 'var(--text-muted)', fontSize: 12.5, marginTop: 2, overflowWrap: 'anywhere' }}>{d}</div>)}
             </div>
           ))}
         </div>
       )}
 
       <TempPasswordModal data={temp} onClose={() => setTemp(null)} />
-    </Modal>
+    </Wrap>
   );
 };
+
+const Wrap = ({ asPage, onClose, title, children }) => (asPage
+  ? <div data-testid="user-page" style={{ ...card, maxWidth: 980 }}>{children}</div>
+  : <Modal open onClose={onClose} title={title} width={820}>{children}</Modal>);
 
 export default UserEditor;

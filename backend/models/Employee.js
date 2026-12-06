@@ -18,12 +18,13 @@ const Employee = sequelize.define('Employee', {
   },
   lastName: {
     type: DataTypes.STRING,
-    allowNull: false,
+    allowNull: true, // optional; read back as '' so names never show "null"
+    get() { return this.getDataValue('lastName') || ''; },
   },
   fullName: {
     type: DataTypes.VIRTUAL,
     get() {
-      return `${this.firstName} ${this.lastName}`;
+      return `${this.firstName} ${this.lastName}`.trim();
     },
   },
   email: {
@@ -81,6 +82,14 @@ const Employee = sequelize.define('Employee', {
     type: DataTypes.UUID,
     allowNull: true,
   },
+  // Staff & payroll (migration 014). Employee only = no userId: attendance with code + PIN on the Attendance screen.
+  warehouseId: { type: DataTypes.UUID, allowNull: true },
+  dutyStart: { type: DataTypes.STRING(5), allowNull: true },  // HH:MM, empty = the payroll rules default
+  dutyEnd: { type: DataTypes.STRING(5), allowNull: true },
+  workDaysPerWeek: { type: DataTypes.INTEGER, allowNull: true }, // 7, 6 (Sunday off) or 5 (Saturday + Sunday off)
+  overtimeEnabled: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+  overtimeRate: { type: DataTypes.DECIMAL(10, 2), allowNull: true }, // Rs per hour
+  attendancePinHash: { type: DataTypes.STRING(100), allowNull: true },
 }, {
   tableName: 'employees',
   freezeTableName: true,

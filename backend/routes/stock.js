@@ -70,6 +70,68 @@ async function lineCost(warehouseId, variantId, transaction) {
   const row = await stockService.getRow(warehouseId, variantId, transaction);
   return Number(row?.avgCost || 0);
 }
+// Purchase cost per piece for valuing a difference: average cost here, else the item's purchase price.
+async function purchaseCost(row, variantId, transaction) {
+  if (Number(row?.avgCost) > 0) return Number(row.avgCost);
+  if (Number(row?.lastPurchaseCost) > 0) return Number(row.lastPurchaseCost);
+  const v = await ProductVariant.findByPk(variantId, { attributes: ['purchasePrice'], transaction });
+  return Number(v?.purchasePrice || 0);
+}
+
+const ADJ_REASONS = ['opening', 'damage', 'breakage', 'lost', 'found', 'correction', 'other'];
+
+// Stock now in the selected warehouse for some sizes (physical adjustment form): pcs, and cost for cost viewers.
+router.get('/levels', permit.any(['stock.adjust.request', 'stock.view', 'stock.viewAll']), handle(async (req) => {
+  const warehouseId = writeWarehouse(req);
+  const ids = String(req.query.variantIds || '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 500);
+  const out = {};
+  for (const id of ids) {
+    const row = await stockService.getRow(warehouseId, id);
+    out[id] = { qty: Number(row?.qty || 0), unitCost: await purchaseCost(row, id) };
+  }
+  const canCost = req.user.isOwner || req.rights?.permissions?.has('cost.view');
+  if (!canCost) Object.values(out).forEach(o => { delete o.unitCost; });
+  return out;
+}));
+
+// body (physical): { mode: 'physical', reason, notes (why, required), items: [{ variantId, physicalQty (pcs), reason }] }
+// Each line: difference = physical - system, valued at purchase cost; no cash or account is touched.
+async function createPhysical(req, t) {
+  const warehouseId = writeWarehouse(req);
+  const reason = ADJ_REASONS.includes(req.body.reason) ? req.body.reason : 'correction';
+  const notes = String(req.body.notes || '').trim();
+  if (!notes) throw fail('Write the reason for this adjustment (the owner sees it before approving)');
+  const raw = req.body.items || [];
+  if (!raw.length) throw fail('Add at least one item');
+  const seen = new Set();
+  const base = await Unit.findOne({ where: { code: 'pcs' }, transaction: t });
+  const lines = [];
+  for (const i of raw) {
+    if (!i.variantId) throw fail('An item line has no item');
+    if (seen.has(i.variantId)) throw fail('An item is listed twice. Keep one line per item.');
+    seen.add(i.variantId);
+    if (i.physicalQty === '' || i.physicalQty === null || i.physicalQty === undefined || !(Number(i.physicalQty) >= 0)) throw fail('Enter the physical quantity (0 or more) on every line');
+    const row = await stockService.getRow(warehouseId, i.variantId, t);
+    const systemQty = round3(Number(row?.qty || 0));
+    const physicalQty = round3(Number(i.physicalQty));
+    const diff = round3(physicalQty - systemQty);
+    const cost = await purchaseCost(row, i.variantId, t);
+    lines.push({ i, systemQty, physicalQty, diff, cost });
+  }
+  if (!lines.some(l => l.diff !== 0)) throw fail('Physical quantity equals the system quantity on every line: nothing to adjust');
+  const docNo = await sequenceService.next(warehouseId, 'ADJ', t);
+  const adj = await StockAdjustment.create({ docNo, warehouseId, createdBy: req.user.id, date: new Date(), reason, notes, mode: 'physical', status: 'pending_approval' }, { transaction: t });
+  let gainP = 0; let lossP = 0;
+  for (const l of lines) {
+    const valueP = Math.round(l.diff * toP(l.cost));
+    if (valueP > 0) gainP += valueP; else lossP -= valueP;
+    await StockAdjustmentItem.create({ adjustmentId: adj.id, variantId: l.i.variantId, unitId: base.id, factor: 1, qty: l.diff, qtyPcs: l.diff,
+      unitCost: l.cost, lineValue: fromP(Math.abs(valueP)), diffValue: fromP(valueP), systemQty: l.systemQty, physicalQty: l.physicalQty,
+      lineReason: String(l.i.reason || '').trim().slice(0, 255) || null }, { transaction: t });
+  }
+  await adj.update({ totalValue: fromP(gainP + lossP), gainValue: fromP(gainP), lossValue: fromP(lossP) }, { transaction: t });
+  return { adj, totalP: gainP + lossP, docNo, reason };
+}
 
 async function applyAdjustment(adj, userId, transaction) {
   for (const it of adj.Items) {
@@ -90,7 +152,36 @@ router.get('/adjustments', permit.any(['stock.adjust.request', 'stock.adjust.app
 }));
 
 // body: { reason, notes, items: [{ variantId, unitId, qty (+/-) }] }
+router.get('/adjustments/:id', permit.any(['stock.adjust.request', 'stock.adjust.approve']), handle(async (req) => {
+  const adj = await StockAdjustment.findOne({
+    where: { ...scopeWhere(req), id: req.params.id },
+    include: [{ model: StockAdjustmentItem, as: 'Items', include: [variantWithProduct] }, { model: Warehouse, attributes: ['code', 'name'] }],
+  });
+  if (!adj) throw fail('Adjustment not found', 404);
+  const users = await User.findAll({ where: { id: [adj.createdBy, adj.approvedBy].filter(Boolean) }, attributes: ['id', 'name'] });
+  const nameOf = (id) => users.find(u => u.id === id)?.name || null;
+  return protect(req, { ...adj.toJSON(), createdByName: nameOf(adj.createdBy), approvedByName: nameOf(adj.approvedBy) });
+}));
+
 router.post('/adjustments', permit('stock.adjust.request'), handle(async (req) => {
+  if (req.body.mode === 'physical') {
+    return tx(async (t) => {
+      const warehouseId = writeWarehouse(req);
+      const { adj, totalP, docNo, reason } = await createPhysical(req, t);
+      // Owner decision: stock changes only after approval. The Owner (or a user allowed to approve within the
+      // limit) approves their own entry at once; everyone else waits in the approvals inbox.
+      const eff = await permissionService.getEffective(req.user, warehouseId);
+      const limit = eff.unlimited ? Infinity : (eff.limits['stock.adjust.maxValue'] ?? -1);
+      if (eff.permissions.has('stock.adjust.approve') && fromP(totalP) <= limit) {
+        await applyAdjustment(await StockAdjustment.findByPk(adj.id, { include: [{ model: StockAdjustmentItem, as: 'Items' }], transaction: t }), req.user.id, t);
+      } else {
+        await approvalService.request({ warehouseId, type: 'stock_adjust', refType: 'stock_adjustment', refId: adj.id, requestedBy: req.user.id,
+          amount: fromP(totalP), details: { docNo, reason, notes: adj.notes }, requiredLimitKey: 'stock.adjust.maxValue' }, t);
+      }
+      await auditService.log(req, { module: 'stock', action: 'ADJUST', recordType: 'stock_adjustment', recordId: adj.id, newValue: req.body }, t);
+      return StockAdjustment.findByPk(adj.id, { transaction: t });
+    });
+  }
   const warehouseId = writeWarehouse(req);
   const { reason = 'correction', notes } = req.body;
   const items = (req.body.items || []).filter(i => Number(i.qty));

@@ -1,10 +1,10 @@
 // Credit: every customer who owes money, their open invoices, the full history, and clearing invoice by invoice.
 import React, { useMemo, useState } from 'react';
-import { Printer } from 'lucide-react';
+import { Printer, Eye } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, card, errMsg } from '../../components/ui';
-import { Table, Tabs, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, printPage } from '../../components/erp/common';
+import { Table, Tabs, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, printPage, viewPage } from '../../components/erp/common';
 
 const toPaisa = (v) => Math.round(Number(v || 0) * 100);
 
@@ -62,6 +62,7 @@ const CreditDetail = ({ customerId, startTab, onClose, onChanged }) => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div style={{ color: 'var(--text-main)' }}>{data.customer.phone} · Total credit <b style={{ fontSize: 20 }}>{money(data.credit)}</b></div>
+            <Button variant="ghost" onClick={() => viewPage(`/print/statement/${customerId}?${new URLSearchParams({ type: 'customers', name: data.customer.name })}`)}><Eye size={15} /> View statement</Button>
             <Button variant="ghost" onClick={() => printPage(`/print/statement/${customerId}?${new URLSearchParams({ type: 'customers', name: data.customer.name })}`)}><Printer size={15} /> Print statement</Button>
           </div>
           {msg && <Notice type={msg.type}>{msg.text}</Notice>}
@@ -122,7 +123,7 @@ const CreditDetail = ({ customerId, startTab, onClose, onChanged }) => {
                 { label: 'Status', render: r => (r.status === 'issued' ? 'Waiting at gate' : r.status === 'verified' ? 'Left the gate' : 'Rejected') },
                 { label: 'Items', wrap: true, render: r => r.items.map(i => `${i.item} ${i.size} × ${qtyFmt(i.qty)} ${i.unit} @ ${money(i.rate)}`).join(', ') },
                 { label: 'Amount', align: 'right', render: r => money(r.total) },
-                { label: '', render: r => <Button variant="ghost" style={{ padding: '5px 10px' }} onClick={() => printPage(`/print/gatepass/${r.id}`)}><Printer size={13} /></Button> },
+                { label: '', render: r => <span style={{ display: 'inline-flex', gap: 4 }}><Button variant="ghost" title="View" aria-label="View" style={{ padding: '5px 10px' }} onClick={() => viewPage(`/print/gatepass/${r.id}`)}><Eye size={13} /></Button><Button variant="ghost" title="Print" aria-label="Print" style={{ padding: '5px 10px' }} onClick={() => printPage(`/print/gatepass/${r.id}`)}><Printer size={13} /></Button></span> },
               ]} />
             </>
           )}

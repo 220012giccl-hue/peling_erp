@@ -143,6 +143,39 @@ router.get('/reports/stock-summary', permit('report.stock'), handle(async (req) 
   return protect(req, rows);
 }));
 
+// Stock value three ways: at purchase cost (average cost), at retail and at wholesale price (per piece).
+// Price per piece = the piece price, else the pack price / pieces in the pack; a branch price wins over the common one;
+// no wholesale price = retail. Cost columns are hidden from users without cost.view.
+router.get('/reports/stock-valuation', permit('report.stock'), handle(async (req) => {
+  const s = scope(req, 'w');
+  const stock = await q(`SELECT w.warehouseId, v.id variantId, wh.code warehouse, p.name item, v.sizeLabel size, v.sku, cat.name category, w.qty, w.avgCost
+    FROM warehouse_stock w JOIN product_variants v ON v.id=w.variantId JOIN products p ON p.id=v.productId JOIN warehouses wh ON wh.id=w.warehouseId
+    LEFT JOIN categories cat ON cat.id=p.categoryId
+    WHERE w.qty <> 0 ${s.clause} ORDER BY p.name, v.sizeLabel, wh.code`, { wids: s.wids });
+  const prices = stock.length ? await q(`SELECT vp.variantId, vp.warehouseId, vp.priceType, vp.price, vu.factor
+    FROM variant_prices vp JOIN variant_units vu ON vu.variantId=vp.variantId AND vu.unitId=vp.unitId
+    WHERE vp.effectiveTo IS NULL AND vp.variantId IN (:vids)`, { vids: [...new Set(stock.map(r => r.variantId))] }) : [];
+  // best per-piece price: smallest unit wins (the piece price itself when set)
+  const best = {};
+  for (const pr of prices) {
+    const k = `${pr.variantId}|${pr.warehouseId || ''}|${pr.priceType}`;
+    const f = Number(pr.factor) || 1;
+    if (!best[k] || f < best[k].f) best[k] = { f, pc: Number(pr.price) / f };
+  }
+  const pcPrice = (r, type) => (best[`${r.variantId}|${r.warehouseId}|${type}`] || best[`${r.variantId}||${type}`])?.pc;
+  const rows = stock.map(r => {
+    const qty = Number(r.qty);
+    const retail = pcPrice(r, 'retail') ?? 0;
+    const wholesale = pcPrice(r, 'wholesale') ?? retail;
+    return {
+      warehouse: r.warehouse, item: r.item, size: r.size, sku: r.sku, category: r.category || '', stockPcs: qty,
+      avgCost: n(r.avgCost), stockValue: n(qty * Number(r.avgCost || 0)),
+      retailPricePc: n(retail), retailValue: n(qty * retail), wholesalePricePc: n(wholesale), wholesaleValue: n(qty * wholesale),
+    };
+  });
+  return protect(req, rows);
+}));
+
 router.get('/reports/tax', permit('report.tax'), handle(async (req) => {
   const { from, to } = period(req);
   const s = scope(req, 'i');

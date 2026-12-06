@@ -1030,4 +1030,5 @@ export const erp = {
   post: (url, data) => API.post(url, data),
   put: (url, data) => API.put(url, data),
   del: (url) => API.delete(url),
+  delete: (url) => API.delete(url), // same as del; both names are used
 };

@@ -12,6 +12,7 @@ router.use(auth);
 const DOC_TYPES = ['RS', 'WS', 'QT', 'SO', 'PO', 'GRN', 'PB', 'PR', 'SR', 'RCV', 'PAY', 'TRF', 'GPO', 'GPI', 'ADJ', 'CNT', 'EXP'];
 const EDITABLE = ['code', 'name', 'type', 'isHeadOffice', 'canSell', 'canPurchase', 'saleRetail', 'saleWholesale',
   'allowNegativeStock', 'address', 'city', 'phone'];
+const { Op } = require('sequelize');
 const fail = (status, message) => Object.assign(new Error(message), { status });
 
 async function createSequences(warehouse, transaction) {
@@ -84,6 +85,14 @@ router.get('/:id', async (req, res) => {
   }
 });
 
+
+// Only one warehouse can be the head office.
+async function assertOneHeadOffice(isHeadOffice, ownId, t) {
+  if (!isHeadOffice) return;
+  const other = await Warehouse.findOne({ where: { isHeadOffice: true, ...(ownId ? { id: { [Op.ne]: ownId } } : {}) }, transaction: t });
+  if (other) throw fail(400, `${other.name} (${other.code}) is already the head office. Only one warehouse can be the head office.`);
+}
+
 router.post('/', permit('warehouse.manage'), async (req, res) => {
   const t = await sequelize.transaction();
   try {
@@ -91,6 +100,7 @@ router.post('/', permit('warehouse.manage'), async (req, res) => {
     for (const f of EDITABLE) if (req.body[f] !== undefined) data[f] = req.body[f];
     if (!data.code || !data.name) throw fail(400, 'Code and name are required');
     data.code = String(data.code).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    await assertOneHeadOffice(data.isHeadOffice, null, t);
     const w = await Warehouse.create(data, { transaction: t });
     await createSequences(w, t);
     await auditService.log(req, { module: 'warehouses', action: 'CREATE', recordType: 'warehouse', recordId: w.id, newValue: data, warehouseId: w.id }, t);
@@ -112,6 +122,7 @@ router.put('/:id', permit('warehouse.edit'), async (req, res) => {
     const changes = {};
     for (const f of EDITABLE) if (req.body[f] !== undefined) changes[f] = req.body[f];
     if (changes.code) changes.code = String(changes.code).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10);
+    if (changes.isHeadOffice && !w.isHeadOffice) await assertOneHeadOffice(true, w.id, t);
     if (req.body.headUserId !== undefined) {
       await assertHeadValid(req.body.headUserId, w.id);
       changes.headUserId = req.body.headUserId || null;

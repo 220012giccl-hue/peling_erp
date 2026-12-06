@@ -25,8 +25,9 @@ const unitCost = (l) => {
 // showBonus: free quantity column. salePrices: Retail / Wholesale sale price per unit (set on save).
 // rateOf(variant, unit) -> a rate to fill in when the item is picked (purchase order: last purchase rate).
 // rateLocked: true, or (line) => bool: the rate is shown, not typed (filled by rateOf).
+// editRate (with priced): the system rate is shown and can be typed over (quotation).
 const LineEditor = ({ lines, onChange, showRate = true, showDiscount = false, showTax = false, unitKey = 'isPurchaseDefault', priced,
-  showBonus = false, salePrices = false, rateOf, rateLocked = false }) => {
+  showBonus = false, salePrices = false, rateOf, rateLocked = false, editRate = false }) => {
   const searchRef = React.useRef(null);
   const tableRef = React.useRef(null);
   const [notice, setNotice] = React.useState(null);
@@ -110,7 +111,10 @@ const LineEditor = ({ lines, onChange, showRate = true, showDiscount = false, sh
                     <td style={cell}><input data-col="qty" aria-label="Quantity" type="number" min="0" step="any" style={{ ...inputStyle, padding: 7, width: 80 }} value={l.qty} onChange={e => set(i, 'qty', e.target.value)} />
                       <div style={{ fontSize: 10, color: 'var(--text-muted)' }}>{(Number(l.qty || 0) + Number(l.bonusQty || 0)) * f} pcs</div></td>
                     {showBonus && <td style={cell}><input aria-label="Bonus quantity" type="number" min="0" step="any" placeholder="0" style={{ ...inputStyle, padding: 7, width: 70 }} value={l.bonusQty} onChange={e => set(i, 'bonusQty', e.target.value)} /></td>}
-                    {priced && <td style={{ ...cell, fontWeight: 700 }}>{p ? money(p.rate) : '—'}</td>}
+                    {priced && <td style={{ ...cell, fontWeight: 700 }}>{editRate
+                      ? <><input aria-label="Price" type="number" min="0" step="any" placeholder={p ? String(p.rate) : ''} style={{ ...inputStyle, padding: 7, width: 100 }} value={l.rate ?? ''} onChange={e => set(i, 'rate', e.target.value)} />
+                        {p && <div style={{ fontSize: 10, color: l.rate !== '' && l.rate !== undefined && Number(l.rate) !== Number(p.listRate ?? p.rate) ? '#b45309' : 'var(--text-muted)' }}>{l.rate !== '' && l.rate !== undefined ? `Price list ${money(p.listRate ?? '')}` : `Price list ${money(p.rate)}`}</div>}</>
+                      : (p ? money(p.rate) : '—')}</td>}
                     {showRate && <td style={cell}>
                       {locked
                         ? <div style={{ fontWeight: 700, padding: '7px 0' }}>{l.rate === '' ? '—' : money(l.rate)}</div>

@@ -66,6 +66,26 @@ table th { color: var(--text-muted); }
   body.erp-mini .erp-main.rtl { margin-left: 0; margin-right: 112px; }
 }
 .erp-topbar { display: none; }
+/* Wide screens: the menu is a bar across the top (components/TopNav.jsx); pages use the full width. */
+.erp-topnav { display: none; }
+@media (min-width: 1025px) {
+  .erp-main, .erp-main.rtl, body.erp-mini .erp-main, body.erp-mini .erp-main.rtl { margin: 0; width: 100%; padding-top: 64px; }
+  .erp-topnav { display: flex; position: fixed; top: 0; left: 0; right: 0; height: 64px; z-index: 60; align-items: center; gap: 14px; padding: 0 18px;
+    background: var(--bg-surface); border-bottom: 1px solid var(--border-main); box-shadow: 0 4px 18px rgba(0,0,0,0.04); font-family: 'Outfit', sans-serif; }
+  .erp-topnav-groups { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
+  .erp-topnav-groups::-webkit-scrollbar { display: none; }
+  .erp-topnav-groups a:hover, .erp-topnav-groups button:hover { background: rgba(var(--theme-primary-rgb),0.06) !important; }
+  .erp-topnav-icon { display: inline-flex; }
+  .sale-summary { top: 80px; }
+}
+@media (min-width: 1025px) and (max-width: 1799px) {
+  .erp-topnav-icon { display: none; }
+  .erp-topnav-groups > a, .erp-topnav-groups > button { padding: 0 8px !important; font-size: 13px !important; }
+  .erp-topnav select { max-width: 150px !important; }
+}
+@media (min-width: 1025px) and (max-width: 1366px) { .erp-topnav-groups > a, .erp-topnav-groups > button { padding: 0 6px !important; } .erp-topnav-right { gap: 5px !important; } .erp-topnav select { max-width: 125px !important; } }
+@media (min-width: 1025px) and (max-width: 1240px) { .erp-topnav-groups > a, .erp-topnav-groups > button { padding: 0 5px !important; } .erp-topnav select { max-width: 105px !important; } }
+@media (min-width: 1025px) and (max-width: 1240px) { .erp-topnav-name { display: none; } .erp-topnav { gap: 8px; padding: 0 10px; } .erp-topnav select { max-width: 105px !important; } }
 .erp-sidebar { transition: transform 0.25s ease; }
 .erp-sidebar-overlay { display: none; }
 
@@ -114,7 +134,7 @@ table th { color: var(--text-muted); }
   .erp-page [style*="font-size: 30px"] { font-size: 22px !important; }
   .erp-page [style*="font-size: 26px"] { font-size: 20px !important; }
 }
-@media print { .erp-sidebar, .erp-topbar, .notif-bell, .orb-container { display: none !important; } .erp-main { margin: 0 !important; width: 100% !important; } }
+@media print { .erp-sidebar, .erp-topbar, .erp-topnav, .notif-bell, .orb-container { display: none !important; } .erp-main { margin: 0 !important; width: 100% !important; padding-top: 0 !important; } }
 
 /* ---------- walk-in tutorial (components/tour) ---------- */
 .erp-tour-fab { position: fixed; right: 20px; bottom: 20px; z-index: 90; display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 999px;

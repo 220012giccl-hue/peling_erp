@@ -18,7 +18,7 @@ const router = express.Router();
 router.use(auth, warehouseScope);
 
 const CUSTOMER_FIELDS = ['name', 'shopName', 'phone', 'email', 'address', 'city', 'area', 'customerType', 'priceType', 'taxNo', 'homeWarehouseId', 'salesmanUserId', 'isActive', 'isDailyBilling'];
-const SUPPLIER_FIELDS = ['name', 'contactPerson', 'phone', 'email', 'address', 'city', 'category', 'taxNo', 'paymentTermsDays', 'isActive'];
+const SUPPLIER_FIELDS = ['name', 'companyName', 'contactPerson', 'phone', 'phone2', 'email', 'address', 'city', 'category', 'taxNo', 'notes', 'paymentTermsDays', 'isActive'];
 const pick = (body, fields) => Object.fromEntries(fields.filter(f => body[f] !== undefined).map(f => [f, body[f] === '' ? null : body[f]]));
 
 async function balances(partyType, ids, req) {
@@ -53,6 +53,13 @@ router.get('/customers', permit('customer.view'), handle(async (req) => {
 router.get('/customers/walk-in', permit('customer.view'), handle(async () => {
   const [c] = await Customer.findOrCreate({ where: { isWalkIn: true }, defaults: { name: 'Walk-in Customer', isWalkIn: true } });
   return c;
+}));
+
+router.get('/customers/:id', permit('customer.view'), handle(async (req) => {
+  const c = await Customer.findByPk(req.params.id, { attributes: { exclude: ['portalPasswordHash'] } });
+  if (!c || c.isWalkIn) throw fail('Customer not found', 404);
+  const bal = await balances('customer', [c.id], req);
+  return { ...c.toJSON(), balance: bal[c.id] || 0 };
 }));
 
 router.post('/customers', permit('customer.manage'), handle(async (req) => {
@@ -96,7 +103,7 @@ router.get('/suppliers', permit('supplier.view'), handle(async (req) => {
   const where = {};
   if (req.query.search) {
     const s = `%${req.query.search}%`;
-    where[Op.or] = [{ name: { [Op.like]: s } }, { phone: { [Op.like]: s } }, { code: { [Op.like]: s } }];
+    where[Op.or] = [{ name: { [Op.like]: s } }, { companyName: { [Op.like]: s } }, { phone: { [Op.like]: s } }, { code: { [Op.like]: s } }];
   }
   const rows = await Supplier.findAll({ where, order: [['name', 'ASC']], limit: 500 });
   const bal = await balances('supplier', rows.map(r => r.id), req);
@@ -116,6 +123,13 @@ router.post('/suppliers', permit('supplier.manage'), handle(async (req) => {
     }
     return s;
   });
+}));
+
+router.get('/suppliers/:id', permit('supplier.view'), handle(async (req) => {
+  const s = await Supplier.findByPk(req.params.id);
+  if (!s) throw fail('Supplier not found', 404);
+  const bal = await balances('supplier', [s.id], req);
+  return { ...s.toJSON(), balance: bal[s.id] || 0 };
 }));
 
 router.put('/suppliers/:id', permit('supplier.manage'), handle(async (req) => {

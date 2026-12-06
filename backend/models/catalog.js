@@ -33,6 +33,7 @@ const ProductVariant = define('ProductVariant', 'product_variants', {
   areaSqftPerPc: { type: DataTypes.DECIMAL(10, 3), allowNull: true },
   minStock: T.qty(),
   reorderQty: T.qty(),
+  purchasePrice: { type: DataTypes.DECIMAL(14, 2), allowNull: true }, // typed on the item form, per piece
   isActive: T.bool(true),
 });
 

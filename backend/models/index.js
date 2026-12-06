@@ -259,6 +259,7 @@ item(PurchaseOrder, PurchaseOrderItem, 'purchaseOrderId');
 item(GoodsReceipt, GoodsReceiptItem, 'goodsReceiptId');
 item(PurchaseBill, PurchaseBillItem, 'purchaseBillId');
 item(PurchaseReturn, PurchaseReturnItem, 'purchaseReturnId');
+PurchaseReturn.belongsTo(PurchaseBill, { foreignKey: 'purchaseBillId', as: 'Bill', constraints: false });
 [PurchaseOrder, GoodsReceipt, PurchaseBill, PurchaseReturn, SupplierPayment].forEach(m => header(m, Supplier));
 PurchaseOrder.belongsTo(Warehouse, { as: 'DeliveryWarehouse', foreignKey: 'deliveryWarehouseId', ...nc });
 GoodsReceipt.belongsTo(PurchaseOrder, { foreignKey: 'purchaseOrderId', ...nc });

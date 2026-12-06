@@ -202,9 +202,19 @@ const REPORTS = {
   // ---- control ----
   'audit-log': { right: 'audit.view', run: async (req) => {
     const { from, to } = period(req); const s = scope(req, 'a');
-    return q(`SELECT a.createdAt, u.name user, w.code warehouse, a.module, a.action, a.recordType, a.recordId, a.ip
+    // Plain words: what was done ("Create", "Deactivate") and on what (document no. or name), not ids.
+    const rows = await q(`SELECT a.createdAt, u.name user, w.code warehouse, a.module, a.action, a.recordType,
+        COALESCE(JSON_UNQUOTE(JSON_EXTRACT(a.newValue, '$.docNo')), JSON_UNQUOTE(JSON_EXTRACT(a.newValue, '$.name')), JSON_UNQUOTE(JSON_EXTRACT(a.newValue, '$.code')),
+          ru.name, rw.name, rp.name, rc.name, rs.name) record, a.ip
       FROM audit_logs a LEFT JOIN users u ON u.id = a.userId LEFT JOIN warehouses w ON w.id = a.warehouseId
+        LEFT JOIN users ru ON a.recordType = 'user' AND ru.id = a.recordId
+        LEFT JOIN warehouses rw ON a.recordType = 'warehouse' AND rw.id = a.recordId
+        LEFT JOIN products rp ON a.recordType = 'product' AND rp.id = a.recordId
+        LEFT JOIN customers rc ON a.recordType IN ('customer', 'party') AND rc.id = a.recordId
+        LEFT JOIN suppliers rs ON a.recordType = 'supplier' AND rs.id = a.recordId
       WHERE a.createdAt BETWEEN :from AND :to ${req.user.isOwner ? '' : 'AND (u.id IS NULL OR u.isOwner = 0)'} ${s.clause.replace('AND a.warehouseId IN (:wids)', 'AND (a.warehouseId IN (:wids) OR a.warehouseId IS NULL)')} ORDER BY a.createdAt DESC LIMIT 2000`, { from, to, wids: s.wids });
+    const words = (v) => String(v || '').replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase());
+    return rows.map(r => ({ ...r, module: words(r.module), action: words(r.action), recordType: words(r.recordType), record: r.record || '' }));
   } },
   'price-history': { right: 'price.view', run: async (req) => {
     const { from, to } = period(req); const s = scope(req, 'vp');

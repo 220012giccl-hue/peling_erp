@@ -428,7 +428,77 @@ router.get('/:id/effective', permit('user.view'), async (req, res) => {
   }
 });
 
-router.get('/:id/history', permit.any(['audit.view', 'user.edit']), async (req, res) => {
+// History in plain words: "Access changed" + "Lahore Shop (LHR): Cashier, Salesman" instead of raw JSON with ids.
+const HISTORY_TITLES = {
+  CREATE: 'User created', UPDATE_PROFILE: 'Profile changed', UPDATE_LOGIN: 'Login details changed', UPDATE_ACCESS: 'Access changed',
+  OVERRIDE_SET: 'Special right set', OVERRIDE_REMOVE: 'Special right removed', PASSWORD_RESET: 'Password reset (temporary password given)',
+  PASSWORD_CHANGE: 'Password changed', PASSWORD_CHANGE_SKIPPED: 'Password change skipped at first sign in', UNLOCK: 'Account unlocked',
+  FORCE_LOGOUT: 'Signed out on every device', DEACTIVATE: 'User deactivated', ACTIVATE: 'User activated',
+};
+const FIELD_LABELS = { name: 'Name', email: 'Email', phone: 'Phone', username: 'Username', designation: 'Designation', isActive: 'Active' };
+const parseJson = (v) => { if (!v) return null; if (typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
+async function describeHistory(rows) {
+  const items = rows.map(r => ({ row: r, nv: parseJson(r.newValue), ov: parseJson(r.oldValue) }));
+  const roleIds = new Set(); const whIds = new Set();
+  for (const { nv, ov } of items) {
+    for (const v of [nv, ov]) {
+      for (const a of (v?.assignments || [])) { if (a.roleId) roleIds.add(a.roleId); if (a.warehouseId) whIds.add(a.warehouseId); }
+      for (const [f, x] of Object.entries(v || {})) if (/warehouseId$/i.test(f) && typeof x === 'string') whIds.add(x);
+    }
+  }
+  const [roles, whs] = await Promise.all([
+    roleIds.size ? Role.findAll({ where: { id: [...roleIds] }, attributes: ['id', 'name', 'code'], raw: true }) : [],
+    whIds.size ? Warehouse.findAll({ where: { id: [...whIds] }, attributes: ['id', 'name', 'code'], raw: true }) : [],
+  ]);
+  const roleName = Object.fromEntries(roles.map(r => [r.id, r.name]));
+  const whName = Object.fromEntries(whs.map(w => [w.id, `${w.name} (${w.code})`]));
+  const accessText = (v) => {
+    if (!v) return null;
+    if (v.allWarehouses && !(v.assignments || []).length) return 'All warehouses';
+    const by = {};
+    for (const a of (v.assignments || [])) {
+      const w = whName[a.warehouseId] || 'Warehouse';
+      const r = roleName[a.roleId] || (a.role ? a.role.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()) : 'Role');
+      (by[w] = by[w] || []).push(r);
+    }
+    const parts = Object.entries(by).map(([w, rs]) => `${w}: ${rs.join(', ')}`);
+    if (v.allWarehouses) parts.unshift('All warehouses');
+    return parts.join(' · ') || 'No access';
+  };
+  return items.map(({ row, nv, ov }) => {
+    const details = [];
+    const a = row.action;
+    if (a === 'UPDATE_ACCESS') {
+      if (ov) details.push(`Before: ${accessText(ov)}`);
+      details.push(`${ov ? 'Now' : 'Access'}: ${accessText(nv)}`);
+    } else if (a === 'CREATE' && nv) {
+      for (const f of ['name', 'email', 'phone', 'username']) if (nv[f]) details.push(`${FIELD_LABELS[f]}: ${nv[f]}`);
+      details.push(`Access: ${accessText(nv)}`);
+    } else if ((a === 'UPDATE_PROFILE' || a === 'UPDATE_LOGIN') && nv) {
+      for (const [f, raw] of Object.entries(nv)) {
+        if (/password/i.test(f)) { details.push('Password changed'); continue; }
+        const show = (x) => (x === null || x === undefined || x === '' ? '(empty)' : /warehouseId$/i.test(f) ? (whName[x] || 'another warehouse') : typeof x === 'boolean' ? (x ? 'yes' : 'no') : x);
+        if (ov && String(ov[f] ?? '') === String(raw ?? '')) continue; // not changed: not listed
+        if (/id$/i.test(f) && !/warehouseId$/i.test(f)) continue;     // other ids mean nothing to a reader
+        const label = FIELD_LABELS[f] || (/warehouseId$/i.test(f) ? 'Default warehouse' : f.replace(/([A-Z])/g, ' $1').toLowerCase().replace(/^./, c => c.toUpperCase()));
+        const before = ov && ov[f] !== undefined ? `${show(ov[f])} → ` : '';
+        details.push(`${label}: ${before}${show(raw)}`);
+      }
+      if (!details.length) details.push('Saved with no change');
+    } else if ((a === 'OVERRIDE_SET' || a === 'OVERRIDE_REMOVE') && nv) {
+      if (nv.permissionCode) details.push(`Right: ${nv.permissionCode}${nv.effect ? ` (${nv.effect === 'deny' ? 'taken away' : 'given'})` : ''}`);
+      if (nv.warehouseId) details.push(`Warehouse: ${whName[nv.warehouseId] || '—'}`);
+      if (nv.reason) details.push(`Reason: ${nv.reason}`);
+      if (nv.expiresAt) details.push(`Until: ${new Date(nv.expiresAt).toLocaleDateString('en-GB')}`);
+    } else if (nv && typeof nv === 'object') {
+      for (const [f, v] of Object.entries(nv)) if (v !== null && typeof v !== 'object' && !/id$/i.test(f)) details.push(`${FIELD_LABELS[f] || f}: ${v}`);
+    }
+    const j = row.toJSON();
+    return { ...j, title: HISTORY_TITLES[a] || a.replace(/_/g, ' ').toLowerCase().replace(/^./, c => c.toUpperCase()), details };
+  });
+}
+
+router.get('/:id/history',permit.any(['audit.view', 'user.edit']), async (req, res) => {
   try {
     const target = await loadTarget(req, res); if (!target) return;
     const ownerIds = req.user.isOwner ? [] : (await User.findAll({ where: { isOwner: true }, attributes: ['id'], raw: true })).map(u => u.id);
@@ -437,7 +507,7 @@ router.get('/:id/history', permit.any(['audit.view', 'user.edit']), async (req, 
       include: [{ model: User, attributes: ['id', 'name'] }],
       order: [['createdAt', 'DESC']], limit: 200,
     });
-    res.json(rows);
+    res.json(await describeHistory(rows));
   } catch (err) {
     res.status(500).json({ message: err.message });
   }

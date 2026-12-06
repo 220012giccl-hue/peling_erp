@@ -128,6 +128,7 @@ app.use('/api/shifts', require('./routes/shifts'));
 app.use('/api/manager', legacy('manager'));
 app.use('/api/employees', require('./routes/employees'));
 app.use('/api/attendance', require('./routes/attendance'));
+app.use('/api/staff', require('./routes/staff'));
 app.use('/api/leaves', require('./routes/leaves'));
 app.use('/api/payroll', require('./routes/payroll'));
 app.use('/api/expenses', legacy('expenses'));

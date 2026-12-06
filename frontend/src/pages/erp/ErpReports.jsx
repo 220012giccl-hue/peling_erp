@@ -11,8 +11,8 @@ import { Table, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, localDay } from '.
 const GROUPS = [
   { label: 'Sales', items: [
     { key: 'sales-register', label: 'Sales register', right: 'report.sales' },
-    { key: 'sales-summary', label: 'Sales by customer / salesman / warehouse', right: 'report.sales', by: ['customer', 'salesman', 'warehouse', 'type'] },
-    { key: 'sales-by-product', label: 'Sales by item', right: 'report.sales' },
+    { key: 'sales-summary', label: 'Sales by person (salesman / customer / warehouse)', right: 'report.sales', by: ['salesman', 'customer', 'warehouse', 'type'] },
+    { key: 'sales-by-product', label: 'Sales by item (product-wise)', right: 'report.sales' },
     { key: 'pending-deliveries', label: 'Pending deliveries', right: 'report.sales', noDates: true },
     { key: 'cancelled-invoices', label: 'Cancelled invoices', right: 'report.sales' },
   ] },
@@ -30,6 +30,7 @@ const GROUPS = [
     { key: 'bill-rate-differences', label: 'Bill rate vs PO rate', right: 'report.purchase' },
   ] },
   { label: 'Stock', items: [
+    { key: 'stock-valuation', label: 'Stock value (purchase / retail / wholesale)', right: 'report.stock', noDates: true, totals: ['stockPcs', 'stockValue', 'retailValue', 'wholesaleValue'] },
     { key: 'stock-summary', label: 'Stock by warehouse', right: 'report.stock', noDates: true },
     { key: 'low-stock', label: 'Low stock', right: 'report.stock', noDates: true },
     { key: 'slow-stock', label: 'Slow / dead stock', right: 'report.stock', noDates: true, days: true },
@@ -134,6 +135,16 @@ const ErpReports = () => {
       ) : (
         <>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 700, marginBottom: 8 }}>{data.loading ? 'Loading...' : `${rows.length} rows`}</div>
+          {rep?.totals && rows.length > 0 && (
+            <div data-testid="report-totals" style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+              {rep.totals.filter(k => k in rows[0]).map(k => (
+                <div key={k} style={{ border: '1px solid var(--border-main)', borderRadius: 12, padding: '10px 14px', background: 'var(--bg-surface)', minWidth: 160 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase' }}>Total {label(k).toLowerCase()}</div>
+                  <div style={{ fontSize: 18, fontWeight: 900 }}>{QTY.test(k) ? qtyFmt(rows.reduce((t, r) => t + Number(r[k] || 0), 0)) : `Rs ${money(rows.reduce((t, r) => t + Number(r[k] || 0), 0))}`}</div>
+                </div>
+              ))}
+            </div>
+          )}
           <Table rows={rows} rowKey="docNo" empty={data.loading ? 'Loading...' : 'No data'} columns={cols} />
         </>
       )}

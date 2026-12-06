@@ -50,7 +50,7 @@ function scopeWhere(req, field = 'warehouseId') {
   return {};
 }
 
-const COST_KEYS = ['avgCost', 'unitCost', 'unitCostPcs', 'costPrice', 'lastPurchaseCost', 'costTotal', 'stockValue', 'lineValue', 'totalValue', 'diffValue'];
+const COST_KEYS = ['purchasePrice', 'avgCost', 'unitCost', 'unitCostPcs', 'costPrice', 'lastPurchaseCost', 'costTotal', 'stockValue', 'lineValue', 'totalValue', 'diffValue'];
 const PROFIT_KEYS = ['profit', 'margin', 'marginPercent', 'grossProfit', 'realisedProfit', 'bookedProfit'];
 
 // Removes cost/profit fields the user may not see (cost.view / profit.view).

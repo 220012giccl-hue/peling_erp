@@ -15,6 +15,8 @@ const BusinessSettings = () => {
   const settings = useLoad(() => erp.get('/business/settings').then(r => r.data));
   const [p, setP] = useState({});
   const [tax, setTax] = useState({ name: '', percent: '' });
+  const [editTax, setEditTax] = useState(null); // { id, name, percent } while a row is being edited
+  const [delTax, setDelTax] = useState(null);   // id of the row asking "Remove?"
   const [msg, setMsg] = useState(null);
   useEffect(() => { if (profile.data) setP(profile.data); }, [profile.data]);
   const run = async (fn, text) => { setMsg(null); try { await fn(); setMsg({ type: 'success', text }); taxes.reload(); settings.reload(); } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); } };
@@ -37,12 +39,38 @@ const BusinessSettings = () => {
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div data-tour="set-tax" style={{ ...card, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <b>Sales tax rates</b>
-            <Table rows={taxes.data || []} columns={[{ label: 'Name', key: 'name' }, { label: '%', render: r => Number(r.percent) }, { label: 'Default', render: r => (r.isDefault ? 'yes' : '') }]} />
+            <Table rows={taxes.data || []} empty="No tax rates yet" columns={[
+              { label: 'Name', render: r => (editTax?.id === r.id
+                ? <input data-testid="tax-edit-name" style={{ ...inputStyle, minWidth: 120 }} value={editTax.name} onChange={e => setEditTax({ ...editTax, name: e.target.value })} />
+                : r.name) },
+              { label: '%', render: r => (editTax?.id === r.id
+                ? <input data-testid="tax-edit-percent" type="number" min="0" max="100" style={{ ...inputStyle, width: 80 }} value={editTax.percent} onChange={e => setEditTax({ ...editTax, percent: e.target.value })} />
+                : Number(r.percent)) },
+              { label: 'Default', render: r => (r.isDefault ? 'yes' : '') },
+              ...(editable ? [{ label: '', render: r => (
+                editTax?.id === r.id ? (
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <Button data-testid="tax-save" disabled={!String(editTax.name).trim()} onClick={() => run(async () => { await erp.put(`/catalog/tax-rates/${r.id}`, { name: editTax.name, percent: Number(editTax.percent || 0) }); setEditTax(null); }, 'Tax rate saved')}>Save</Button>
+                    <Button variant="ghost" onClick={() => setEditTax(null)}>Cancel</Button>
+                  </div>
+                ) : delTax === r.id ? (
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, fontWeight: 700 }}>Remove “{r.name}”?</span>
+                    <Button data-testid="tax-remove-yes" variant="danger" onClick={() => run(async () => { setDelTax(null); await erp.delete(`/catalog/tax-rates/${r.id}`); }, 'Tax rate removed')}>Yes, remove</Button>
+                    <Button variant="ghost" onClick={() => setDelTax(null)}>No</Button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <Button data-testid="tax-edit" variant="ghost" onClick={() => { setDelTax(null); setEditTax({ id: r.id, name: r.name, percent: Number(r.percent) }); }}>Edit</Button>
+                    <Button data-testid="tax-remove" variant="ghost" style={{ color: '#dc2626' }} onClick={() => { setEditTax(null); setDelTax(r.id); }}>Remove</Button>
+                  </div>
+                )) }] : []),
+            ]} />
             {editable && (
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input placeholder="Name" style={inputStyle} value={tax.name} onChange={e => setTax({ ...tax, name: e.target.value })} />
-                <input type="number" placeholder="%" style={{ ...inputStyle, width: 90 }} value={tax.percent} onChange={e => setTax({ ...tax, percent: e.target.value })} />
-                <Button disabled={!tax.name} onClick={() => run(() => erp.post('/catalog/tax-rates', { name: tax.name, percent: Number(tax.percent || 0) }), 'Tax rate added')}>Add</Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input data-testid="tax-name" placeholder="Name (e.g. GST)" style={{ ...inputStyle, flex: '1 1 140px' }} value={tax.name} onChange={e => setTax({ ...tax, name: e.target.value })} />
+                <input data-testid="tax-percent" type="number" min="0" max="100" placeholder="%" style={{ ...inputStyle, width: 90 }} value={tax.percent} onChange={e => setTax({ ...tax, percent: e.target.value })} />
+                <Button disabled={!tax.name.trim()} onClick={() => run(async () => { await erp.post('/catalog/tax-rates', { name: tax.name, percent: Number(tax.percent || 0) }); setTax({ name: '', percent: '' }); }, 'Tax rate added')}>Add</Button>
               </div>
             )}
           </div>

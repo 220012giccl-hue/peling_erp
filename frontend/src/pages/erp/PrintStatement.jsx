@@ -17,7 +17,7 @@ const PrintStatement = () => {
 
   useEffect(() => {
     Promise.all([erp.get(`/parties/${type}/${id}/ledger`, { from, to }), erp.get('/business/profile')])
-      .then(([l, b]) => { setData(l.data); setBiz(b.data); if (!printed.current) { printed.current = true; setTimeout(() => window.print(), 400); } })
+      .then(([l, b]) => { setData(l.data); setBiz(b.data); if (!printed.current && params.get('view') !== '1') { printed.current = true; setTimeout(() => window.print(), 400); } })
       .catch(e => { setError(e.response?.data?.message || 'Cannot load statement'); reportPrintFailed(); });
   }, [type, id, from, to]);
 

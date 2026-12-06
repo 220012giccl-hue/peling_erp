@@ -24,8 +24,10 @@ export const CUSTOMER_EXPORT = [{ key: 'code', label: 'Code' }, ...CUSTOMER_COLU
 
 export const SUPPLIER_COLUMNS = [
   { key: 'name', label: 'Name', required: true, help: 'Supplier or company name. A supplier with the same name is updated instead of added again.' },
+  { key: 'companyName', label: 'Company name' },
   { key: 'contactPerson', label: 'Contact person' },
   { key: 'phone', label: 'Phone' },
+  { key: 'phone2', label: 'Second phone' },
   { key: 'email', label: 'Email' },
   { key: 'city', label: 'City' },
   { key: 'address', label: 'Address' },
@@ -42,7 +44,8 @@ export const SUPPLIER_EXPORT = [{ key: 'code', label: 'Code' }, ...SUPPLIER_COLU
 // Items: one row per size. Opening stock columns ("Stock <branch code>") are added per branch.
 export const itemColumns = (warehouses = []) => [
   { key: 'itemName', label: 'Item name', required: true, help: 'Item name. Rows with the same item name are sizes of one item. An existing item is updated.' },
-  { key: 'itemType', label: 'Item type', help: 'paneling or hardware. Empty = paneling.' },
+  { key: 'itemCode', label: 'Item code', help: 'Optional. Empty = the next code in the series (ITM-00001 ...). An item with this code is updated.' },
+  { key: 'itemType', label: 'Item type', help: 'paneling, hardware or your own type. Empty = paneling.' },
   { key: 'category', label: 'Category', help: 'Category name. A new category is created if it does not exist.' },
   { key: 'design', label: 'Design', help: 'Design or pattern name.' },
   { key: 'colour', label: 'Colour' },
@@ -94,3 +97,43 @@ export const PURCHASE_EXPORT = [
   { key: 'docNo', label: 'Purchase no.' }, ...PURCHASE_COLUMNS.filter(c => c.key !== 'freightAmount' && c.key !== 'notes'),
   { key: 'lineTotal', label: 'Line total' }, { key: 'billTotal', label: 'Bill total' }, { key: 'due', label: 'Due' }, { key: 'status', label: 'Status' },
 ];
+
+// Which screen a file belongs to, from its column names. Columns every layout shares (Name, Phone, City …)
+// prove nothing; the columns only one screen has decide. Used by DataTools so that, for example, an Items
+// file is never imported on the Suppliers screen, or a Customers file as suppliers.
+const SHARED = new Set(['name', 'phone', 'email', 'city', 'address', 'taxno', 'openingbalance', 'code', 'currentbalance', 'balance', 'notes', 'sku', 'itemname']);
+const LAYOUTS = {
+  customers: { title: 'Customers', where: 'Sales > Customers', columns: [...CUSTOMER_COLUMNS, ...CUSTOMER_EXPORT] },
+  suppliers: { title: 'Suppliers', where: 'Purchases > Suppliers', columns: [...SUPPLIER_COLUMNS, ...SUPPLIER_EXPORT] },
+  items: { title: 'Items', where: 'Purchases > Items', columns: itemColumns([]), stockPrefix: true },
+  purchases: { title: 'Purchases', where: 'Purchases > Purchases', columns: [...PURCHASE_COLUMNS, ...PURCHASE_EXPORT] },
+};
+const nk = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ownKeys = (layout) => {
+  const set = new Set();
+  for (const c of layout.columns) for (const k of [nk(c.key), nk(c.label)]) if (!SHARED.has(k)) set.add(k);
+  return set;
+};
+// Returns null when the file fits this screen, else { title, where } of the screen it seems to belong to
+// (or { title: null } when it matches no screen at all).
+export function wrongLayout(screen, headers) {
+  const mine = LAYOUTS[screen];
+  if (!mine) return null;
+  const hs = headers.map(nk).filter(Boolean);
+  const score = (name) => {
+    const own = ownKeys(LAYOUTS[name]);
+    return hs.filter(h => own.has(h) || (LAYOUTS[name].stockPrefix && /^stock[a-z0-9]+$/.test(h))).length;
+  };
+  const myScore = score(screen);
+  let best = null;
+  for (const name of Object.keys(LAYOUTS)) {
+    if (name === screen) continue;
+    const s = score(name);
+    if (s > myScore && s >= 2 && (!best || s > best.s)) best = { name, s };
+  }
+  if (best) return { title: LAYOUTS[best.name].title, where: LAYOUTS[best.name].where };
+  const known = new Set([...mine.columns.flatMap(c => [nk(c.key), nk(c.label)])]);
+  if (!hs.some(h => known.has(h) || (mine.stockPrefix && /^stock[a-z0-9]+$/.test(h)))) return { title: null };
+  return null;
+}
+export const layoutTitle = (screen) => LAYOUTS[screen]?.title || screen;

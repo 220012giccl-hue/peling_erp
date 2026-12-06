@@ -9,6 +9,7 @@ const { auth } = require('../middleware/auth');
 const permissionService = require('../services/permissionService');
 const auditService = require('../services/auditService');
 const { validatePassword } = require('../utils/password');
+const attendanceService = require('../services/attendanceService');
 const router = express.Router();
 const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
@@ -65,6 +66,7 @@ router.post('/login', async (req, res) => {
       lastSeenAt: new Date(),
     });
     await user.update({ failedLoginCount: 0, lockedUntil: null, lastLoginAt: new Date() });
+    await attendanceService.onLogin(user); // staff linked to an employee: first sign-in of the day = start time
 
     res.json({ token: signStaffToken(user, session), user: publicUser(user) });
   } catch (err) {
@@ -245,6 +247,7 @@ router.post('/logout', auth, async (req, res) => {
     if (req.user.sessionId) {
       await UserSession.update({ revokedAt: new Date(), revokedReason: 'logout' }, { where: { id: req.user.sessionId } });
     }
+    await attendanceService.onLogout(req.user.id); // sign-out = end time of the day
     res.json({ message: 'Logged out' });
   } catch (err) {
     res.status(500).json({ message: err.message });

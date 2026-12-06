@@ -1,22 +1,24 @@
 // Gate keeper screen (scan QR / type number → verify or reject) and the gate register,
 // plus manual returnable / other passes.
 import React, { useState } from 'react';
-import { ScanLine, CheckCircle, XCircle, Printer } from 'lucide-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ScanLine, CheckCircle, XCircle, Printer, ArrowLeft, Eye } from 'lucide-react';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
-import { Page, Button, Field, Modal, Notice, inputStyle, card, errMsg } from '../../components/ui';
-import { Table, Tabs, useLoad, qtyFmt, dateTimeFmt, Status, NeedWarehouse, printPage } from '../../components/erp/common';
+import { Page, Button, Field, Notice, inputStyle, card, errMsg } from '../../components/ui';
+import { Table, Tabs, useLoad, qtyFmt, dateTimeFmt, Status, NeedWarehouse, printPage, viewPage } from '../../components/erp/common';
 import LineEditor, { linesPayload } from '../../components/erp/LineEditor';
 
 const Gate = () => {
   const { can } = useAuth();
-  const [tab, setTab] = useState(can('gatepass.verify') ? 'gate' : 'register');
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get('tab') || (can('gatepass.verify') ? 'gate' : 'register'));
   const [code, setCode] = useState('');
   const [pass, setPass] = useState(null);
-  const [msg, setMsg] = useState(null);
+  const [msg, setMsg] = useState(() => (params.get('saved') ? { type: 'success', text: params.get('saved') } : null));
   const [filter, setFilter] = useState('');
   const register = useLoad(() => (tab !== 'gate' ? erp.get('/gate-passes', filter ? { [filter.split(':')[0]]: filter.split(':')[1] } : {}).then(r => r.data) : Promise.resolve([])), [tab, filter]);
-  const [manual, setManual] = useState(null);
 
   const lookup = async (e) => {
     e?.preventDefault();
@@ -79,14 +81,15 @@ const Gate = () => {
               <select style={{ ...inputStyle, width: 240 }} value={filter} onChange={e => setFilter(e.target.value)}>
                 <option value="">All passes</option><option value="status:issued">Waiting at gate</option><option value="direction:out">Out</option><option value="direction:in">In</option><option value="overdueReturnable:1">Overdue returnables</option>
               </select>
-              {can('gatepass.issue') && <Button variant="ghost" onClick={() => setManual({ type: 'returnable_out', partyName: '', expectedReturnDate: '', remarks: '', vehicleNo: '', lines: [] })}>Manual pass (returnable / other)</Button>}
+              {can('gatepass.issue') && <Button variant="ghost" data-testid="manual-pass" onClick={() => navigate('/gate/manual')}>Manual pass (returnable / other)</Button>}
             </div>
             <Table rows={register.data || []} columns={[
               { label: 'No.', key: 'docNo' }, { label: 'Issued', render: r => dateTimeFmt(r.issuedAt) }, { label: 'Dir', render: r => r.direction.toUpperCase() }, { label: 'Type', render: r => r.type.replace(/_/g, ' ') },
               { label: 'Ref', key: 'refNo' }, { label: 'Party', key: 'partyName' }, { label: 'Vehicle', key: 'vehicleNo' }, { label: 'Status', render: r => <Status value={r.status} /> },
               { label: 'Verified', render: r => (r.verifiedAt ? `${r.Verifier?.name || ''} ${dateTimeFmt(r.verifiedAt)}` : '') },
               { label: '', render: r => (<div style={{ display: 'flex', gap: 6 }}>
-                <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={() => printPage(`/print/gatepass/${r.id}`)}><Printer size={13} /></Button>
+                <Button variant="ghost" title="View" aria-label="View" style={{ padding: '4px 8px' }} onClick={() => viewPage(`/print/gatepass/${r.id}`)}><Eye size={13} /></Button>
+                <Button variant="ghost" title="Print" aria-label="Print" style={{ padding: '4px 8px' }} onClick={() => printPage(`/print/gatepass/${r.id}`)}><Printer size={13} /></Button>
                 {r.type === 'returnable_out' && r.status === 'verified' && can('gatepass.verify') && <Button variant="ghost" style={{ padding: '4px 8px' }} onClick={async () => { await erp.post(`/gate-passes/${r.id}/return`, {}); register.reload(); }}>Came back</Button>}
                 {['issued', 'rejected'].includes(r.status) && r.type !== 'shop_delivery' && can('gatepass.cancel') && <Button variant="danger" style={{ padding: '4px 8px' }} onClick={async () => { await erp.post(`/gate-passes/${r.id}/cancel`, {}); register.reload(); }}>Cancel</Button>}
               </div>) },
@@ -95,22 +98,55 @@ const Gate = () => {
         )}
       </NeedWarehouse>
 
-      <Modal open={!!manual} onClose={() => setManual(null)} title="Manual gate pass" width={860}>
-        {manual && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
-              <Field label="Type"><select style={inputStyle} value={manual.type} onChange={e => setManual({ ...manual, type: e.target.value })}><option value="returnable_out">Returnable (must come back)</option><option value="other_out">Other (scrap, gift...)</option></select></Field>
-              <Field label="Given to"><input style={inputStyle} value={manual.partyName} onChange={e => setManual({ ...manual, partyName: e.target.value })} /></Field>
-              {manual.type === 'returnable_out' && <Field label="Expected back"><input type="date" style={inputStyle} value={manual.expectedReturnDate} onChange={e => setManual({ ...manual, expectedReturnDate: e.target.value })} /></Field>}
+    </Page>
+  );
+};
+
+// Manual gate pass (returnable / other goods going out) on its own page: /gate/manual
+export const ManualPass = () => {
+  const navigate = useNavigate();
+  const [form, setForm] = useState({ type: 'returnable_out', partyName: '', expectedReturnDate: '', remarks: '', vehicleNo: '', lines: [] });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const back = '/gate?tab=register';
+  const save = async (e) => {
+    e.preventDefault();
+    setError('');
+    if (!form.lines.length) return setError('Add at least one item');
+    if (form.type === 'returnable_out' && !form.expectedReturnDate) return setError('Enter the date the goods should come back');
+    setSaving(true);
+    try {
+      const r = await erp.post('/gate-passes', { ...form, items: linesPayload(form.lines) });
+      navigate(`${back}&saved=${encodeURIComponent(`Gate pass ${r.data?.docNo || ''} issued`.replace(/\s+/g, ' '))}`);
+    } catch (err) { setError(errMsg(err)); window.scrollTo({ top: 0, behavior: 'smooth' }); } finally { setSaving(false); }
+  };
+  return (
+    <Page title="Manual gate pass" subtitle="Goods going out without a sale: returnable (must come back) or other (scrap, gift, sample)."
+      actions={<Button variant="ghost" onClick={() => navigate(back)}><ArrowLeft size={15} /> Back to gate register</Button>}>
+      <NeedWarehouse>
+        <form data-testid="manual-form" onSubmit={save} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {error && <div data-testid="manual-error"><Notice type="error">{error}</Notice></div>}
+          <section style={card}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+              <Field label="Type"><select aria-label="Pass type" style={inputStyle} value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}><option value="returnable_out">Returnable (must come back)</option><option value="other_out">Other (scrap, gift...)</option></select></Field>
+              <Field label="Given to *"><input aria-label="Given to" style={inputStyle} value={form.partyName} onChange={e => setForm({ ...form, partyName: e.target.value })} /></Field>
+              {form.type === 'returnable_out' && <Field label="Expected back *"><input aria-label="Expected back" type="date" style={inputStyle} value={form.expectedReturnDate} onChange={e => setForm({ ...form, expectedReturnDate: e.target.value })} /></Field>}
+              <Field label="Vehicle no."><input aria-label="Vehicle no." style={inputStyle} value={form.vehicleNo} onChange={e => setForm({ ...form, vehicleNo: e.target.value })} /></Field>
             </div>
-            <LineEditor lines={manual.lines} onChange={lines => setManual({ ...manual, lines })} showRate={false} />
-            <Field label="Reason / remarks"><input style={inputStyle} value={manual.remarks} onChange={e => setManual({ ...manual, remarks: e.target.value })} /></Field>
-            <Button disabled={!manual.lines.length} onClick={async () => {
-              try { await erp.post('/gate-passes', { ...manual, items: linesPayload(manual.lines) }); setManual(null); register.reload(); } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); setManual(null); }
-            }}>Issue pass</Button>
+          </section>
+          <section style={card}>
+            <div style={{ fontWeight: 900, marginBottom: 10 }}>Items going out</div>
+            <LineEditor lines={form.lines} onChange={lines => setForm({ ...form, lines })} showRate={false} />
+          </section>
+          <section style={card}>
+            <Field label="Reason / remarks"><input aria-label="Remarks" style={inputStyle} value={form.remarks} onChange={e => setForm({ ...form, remarks: e.target.value })} /></Field>
+          </section>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+            <Button type="button" variant="ghost" onClick={() => navigate(back)}>Cancel</Button>
+            <Button type="submit" data-testid="manual-save" disabled={saving}>{saving ? 'Saving...' : 'Issue pass'}</Button>
           </div>
-        )}
-      </Modal>
+        </form>
+      </NeedWarehouse>
     </Page>
   );
 };

@@ -337,6 +337,13 @@ test('selling: preview, held bill resume/delete, quotation→order→confirm→p
   const q = await api().post('/api/selling/quotations').set(as('sales', ids.w1)).send({ customerId: ids.cust, items: [{ variantId: ids.variant, unitId: ids.box, qty: 10 }] });
   expect(q.body.status).toBe('sent');
   expect((await api().get(`/api/selling/quotations/${q.body.id}`).set(as('sales', ids.w1))).body.Items.length).toBe(1);
+  // quotation price: whoever makes the quotation may type it (owner decision); a sale line still needs sale.priceOverride
+  const listRate = Number((await api().get(`/api/selling/quotations/${q.body.id}`).set(as('sales', ids.w1))).body.Items[0].rate);
+  const typed = { customerId: ids.cust, items: [{ variantId: ids.variant, unitId: ids.box, qty: 1, rate: listRate + 50 }] };
+  expect((await api().post('/api/selling/preview').set(as('sales', ids.w1)).send({ saleType: 'wholesale', ...typed, forQuotation: true })).body.lines[0].rate).toBe(listRate + 50);
+  expect((await api().post('/api/selling/preview').set(as('sales', ids.w1)).send({ saleType: 'wholesale', ...typed })).status).toBe(403);
+  const qTyped = await api().post('/api/selling/quotations').set(as('sales', ids.w1)).send(typed);
+  expect(Number((await api().get(`/api/selling/quotations/${qTyped.body.id}`).set(as('sales', ids.w1))).body.Items[0].rate)).toBe(listRate + 50);
   const o = await api().post('/api/selling/orders').set(as('sales', ids.w1)).send({ customerId: ids.cust, quotationId: q.body.id, items: [{ variantId: ids.variant, unitId: ids.box, qty: 10 }] });
   expect(o.body.status).toBe('draft');
   expect((await api().post(`/api/selling/orders/${o.body.id}/confirm`).set(as('sales', ids.w1)).send({})).status).toBe(403); // salesman cannot confirm

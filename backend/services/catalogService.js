@@ -83,6 +83,22 @@ async function assertFree(field, value, ownId, label, hint, transaction) {
   }
 }
 
+// A sale price typed on the item must be above its purchase price (same unit), or it could never be sold.
+async function checkAbovePurchase(product, variant, prices, transaction) {
+  const cost = Number(variant.purchasePrice || 0);
+  if (!(cost > 0)) return;
+  for (const p of prices) {
+    if (p.price === undefined || p.price === null || p.price === '') continue;
+    const unit = await unitByCode(p.unitCode, transaction);
+    const vu = await VariantUnit.findOne({ where: { variantId: variant.id, unitId: unit.id }, transaction });
+    const factor = Number(vu?.factor || 1);
+    const floor = Math.round(cost * factor * 100) / 100;
+    if (Number(p.price) <= floor) {
+      throw fail(`${product.name} (${variant.sizeLabel}): ${p.priceType === 'wholesale' ? 'Wholesale' : 'Retail'} price per ${p.unitCode} Rs ${Number(p.price)} must be above the purchase price of Rs ${floor} per ${p.unitCode}.`);
+    }
+  }
+}
+
 async function upsertVariant(product, baseUnit, v, userId, transaction) {
   const values = {
     sizeLabel: sizeLabel(v), lengthValue: v.lengthValue || null, lengthUnit: v.lengthValue ? (v.lengthUnit || 'ft') : null,
@@ -90,8 +106,16 @@ async function upsertVariant(product, baseUnit, v, userId, transaction) {
     thicknessMm: v.thicknessMm || null, areaSqftPerPc: area(v), barcode: v.barcode || null,
     minStock: v.minStock || 0, reorderQty: v.reorderQty || 0, isActive: v.isActive !== false,
   };
+  if (v.purchasePrice !== undefined) values.purchasePrice = v.purchasePrice === '' || v.purchasePrice === null ? null : Number(v.purchasePrice);
   let variant = v.id ? await ProductVariant.findOne({ where: { id: v.id, productId: product.id }, transaction }) : null;
-  const newSku = v.sku || (variant ? variant.sku : `${product.code}-${values.sizeLabel.replace(/[^A-Za-z0-9.]+/g, '').slice(0, 16) || 'STD'}`);
+  // One item cannot have the same size twice (same length × width and thickness): that would be two stock rows for one thing.
+  const twin = await ProductVariant.findOne({
+    where: { productId: product.id, sizeLabel: values.sizeLabel, thicknessMm: values.thicknessMm, ...(variant ? { id: { [Op.ne]: variant.id } } : {}) }, transaction,
+  });
+  if (twin) {
+    throw fail(`${product.name} already has the size ${values.sizeLabel}${values.thicknessMm ? ` (${Number(values.thicknessMm)} mm)` : ''}. Each size can be added only once; change the packing or prices on that row instead.`);
+  }
+  const newSku = v.sku || (variant ? variant.sku : `${product.code}-${values.sizeLabel.replace(/[^A-Za-z0-9.]+/g, '').slice(0, 16) || 'STD'}${values.thicknessMm ? `-${Number(values.thicknessMm)}mm` : ''}`);
   await assertFree('sku', newSku, variant?.id, 'Item code (SKU)', 'Type a different code in the "SKU" column', transaction);
   if (values.barcode) await assertFree('barcode', values.barcode, variant?.id, 'Barcode', 'Enter a different barcode', transaction);
   if (variant) {
@@ -100,6 +124,7 @@ async function upsertVariant(product, baseUnit, v, userId, transaction) {
     variant = await ProductVariant.create({ ...values, productId: product.id, sku: newSku }, { transaction });
   }
   await setUnits(variant, baseUnit, v.units || [], transaction);
+  await checkAbovePurchase(product, variant, v.prices || [], transaction);
   await setPrices(variant, v.prices || [], userId, transaction);
   return variant;
 }
@@ -116,13 +141,30 @@ const PRODUCT_FIELDS = ['name', 'itemType', 'categoryId', 'brandId', 'material',
 
 const productCode = (nameOrCode) => String(nameOrCode).toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
 
+// Next item code in the series ITM-00001, ITM-00002 ... (after the highest one used).
+async function nextItemCode(transaction) {
+  const rows = await Product.findAll({ attributes: ['code'], where: { code: { [Op.like]: 'ITM-%' } }, transaction, raw: true });
+  const max = rows.reduce((m, r) => { const n = /^ITM-(\d+)$/.exec(r.code || ''); return n ? Math.max(m, Number(n[1])) : m; }, 0);
+  return `ITM-${String(max + 1).padStart(5, '0')}`;
+}
+
+async function assertItemCodeFree(code, ownId, transaction) {
+  const other = await Product.findOne({ where: { [Op.or]: [{ code }, { sku: code }], ...(ownId ? { id: { [Op.ne]: ownId } } : {}) }, transaction });
+  if (other) throw fail(`Item code "${code}" is already used by ${other.name}. Type a different code, or leave it empty for the next number in the series.`);
+}
+
+const cleanType = (t) => (t === undefined ? undefined : (String(t || '').trim().toLowerCase().slice(0, 40) || null));
+
 async function createProduct(data, userId, transaction) {
   if (!data.name) throw fail('Item name is required');
   if (!Array.isArray(data.variants) || !data.variants.length) throw fail('Add at least one size');
   const baseUnit = await resolveRefs(data, transaction);
-  const code = productCode(data.code || data.name);
-  if (await Product.findOne({ where: { [Op.or]: [{ code }, { sku: code }] }, transaction })) throw fail(`An item with the code ${code} already exists. Use a different item name, or edit the existing item.`);
+  // Typed code (must be unique) or the next one in the series.
+  const code = data.code && String(data.code).trim() ? productCode(data.code) : await nextItemCode(transaction);
+  if (!code) throw fail('Item code may use letters, numbers and dashes only');
+  await assertItemCodeFree(code, null, transaction);
   const fields = Object.fromEntries(PRODUCT_FIELDS.filter(f => data[f] !== undefined).map(f => [f, data[f] === '' ? null : data[f]]));
+  if (fields.itemType !== undefined) fields.itemType = cleanType(fields.itemType);
   const product = await Product.create({ ...fields, code, sku: code, baseUnitId: baseUnit.id, isSample: !!data.isSample, price: 0 }, { transaction });
   for (const v of data.variants) await upsertVariant(product, baseUnit, v, userId, transaction);
   return product;
@@ -133,6 +175,13 @@ async function updateProduct(id, data, userId, transaction) {
   if (!product) throw fail('Item not found', 404);
   const baseUnit = product.baseUnitId ? await Unit.findByPk(product.baseUnitId, { transaction }) : await resolveRefs(data, transaction);
   const fields = Object.fromEntries(PRODUCT_FIELDS.filter(f => data[f] !== undefined).map(f => [f, data[f] === '' ? null : data[f]]));
+  if (fields.itemType !== undefined) fields.itemType = cleanType(fields.itemType);
+  // The item code can be changed to another free code (sizes keep their own codes).
+  if (data.code !== undefined && String(data.code).trim()) {
+    const code = productCode(data.code);
+    if (!code) throw fail('Item code may use letters, numbers and dashes only');
+    if (code !== product.code) { await assertItemCodeFree(code, product.id, transaction); fields.code = code; fields.sku = code; }
+  }
   await product.update(fields, { transaction });
   for (const v of data.variants || []) await upsertVariant(product, baseUnit, v, userId, transaction);
   return product;
@@ -160,4 +209,4 @@ async function postOpeningStock(warehouseId, lines, userId, transaction) {
   return adj;
 }
 
-module.exports = { createProduct, updateProduct, setPrice, setPrices, postOpeningStock, unitByCode, sizeLabel, productCode };
+module.exports = { createProduct, updateProduct, setPrice, setPrices, postOpeningStock, unitByCode, sizeLabel, productCode, nextItemCode };

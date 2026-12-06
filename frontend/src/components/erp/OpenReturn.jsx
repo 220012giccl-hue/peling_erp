@@ -1,11 +1,12 @@
 // Sale return without an invoice: stock comes back and the return is recorded. Money is settled separately.
 import React, { useState } from 'react';
 import { erp } from '../../api';
-import { Button, Field, Modal, Notice, inputStyle, errMsg } from '../ui';
+import { Button, Field, Modal, Notice, inputStyle, errMsg, card } from '../ui';
 import { useLoad } from './common';
 import LineEditor, { linesPayload } from './LineEditor';
 
-const OpenReturn = ({ onClose, onSaved }) => {
+// asPage: inside a page (/invoices/returns/open) instead of a window.
+const OpenReturn = ({ onClose, onSaved, asPage = false }) => {
   const [search, setSearch] = useState('');
   const [customerId, setCustomerId] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -27,8 +28,8 @@ const OpenReturn = ({ onClose, onSaved }) => {
   };
 
   return (
-    <Modal open onClose={onClose} title="Open return (no invoice)" width={900}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <Wrap asPage={asPage} onClose={onClose}>
+      <div data-testid="open-return" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {msg && <Notice type={msg.type}>{msg.text}</Notice>}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
           <Field label="Find customer"><input style={inputStyle} placeholder="Name or phone" value={search} onChange={e => setSearch(e.target.value)} /></Field>
@@ -49,8 +50,12 @@ const OpenReturn = ({ onClose, onSaved }) => {
         </div>
         <Button disabled={!lines.length || !reason.trim() || saving} onClick={save}>Save open return</Button>
       </div>
-    </Modal>
+    </Wrap>
   );
 };
+
+const Wrap = ({ asPage, onClose, children }) => (asPage
+  ? <div style={{ ...card }}>{children}</div>
+  : <Modal open onClose={onClose} title="Open return (no invoice)" width={900}>{children}</Modal>);
 
 export default OpenReturn;

@@ -17,7 +17,7 @@ const NotificationCenter = () => {
   const [items, setItems] = useState([]);
   const [open, setOpen] = useState(false);
   const [dismissed, setDismissed] = useState([]);
-  // On a desktop the bell sits in the sidebar (slot #erp-bell-slot), so it never covers page buttons.
+  // On a desktop the bell sits in the top bar (slot #erp-bell-slot), so it never covers page buttons.
   const [slot, setSlot] = useState(null);
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 1025px)');
@@ -29,8 +29,8 @@ const NotificationCenter = () => {
   }, []);
   const panelPos = () => {
     if (!slot) return { position: 'absolute', top: 60, right: 0 };
-    const side = document.querySelector('.erp-sidebar')?.getBoundingClientRect();
-    return { position: 'fixed', left: (side ? side.right : 280) + 12, bottom: 24 };
+    // wide screens: the bell is in the top bar, the panel opens under it at the right
+    return { position: 'fixed', top: 72, right: 16 };
   };
 
   const load = useCallback(async () => {

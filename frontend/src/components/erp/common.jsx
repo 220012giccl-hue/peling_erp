@@ -2,7 +2,8 @@
 // a simple table, tabs, an item picker (search size + unit + qty) and the approval prompt.
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Search, X } from 'lucide-react';
+import { Search, X, Eye, Printer } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { erp } from '../../api';
 import { useAuth } from '../../context/AuthContext';
 import { Button, Notice, inputStyle, card, errMsg, Badge } from '../ui';
@@ -34,6 +35,15 @@ export const printPage = (url) => {
   frame.src = url;
   document.body.appendChild(frame);
 };
+// Opens a /print/... page in a new tab only to look at it (no print dialog); its bar still has Print.
+export const viewPage = (url) => { window.open(`${url}${url.includes('?') ? '&' : '?'}view=1`, '_blank', 'noopener'); };
+// View + Print for one document row, e.g. <DocButtons url={`/print/pbill/${r.id}`} testid="pbill" />.
+export const DocButtons = ({ url, testid }) => (
+  <span style={{ display: 'inline-flex', gap: 6 }} onClick={e => e.stopPropagation()}>
+    <Button variant="ghost" data-testid={testid ? `${testid}-view` : undefined} style={{ padding: '5px 10px' }} onClick={() => viewPage(url)}><Eye size={13} /> View</Button>
+    <Button variant="ghost" data-testid={testid ? `${testid}-print` : undefined} style={{ padding: '5px 10px' }} onClick={() => printPage(url)}><Printer size={13} /> Print</Button>
+  </span>
+);
 export const reportPrintFailed = () => { if (window.parent !== window) window.parent.postMessage({ erpPrintFailed: true }, window.location.origin); };
 
 // Loads data and reloads when the warehouse or deps change.
@@ -50,7 +60,7 @@ export function useLoad(fn, deps = []) {
   return { data, error, loading, reload, setData };
 }
 
-export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey = 'id' }) => (
+export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey = 'id', rowStyle }) => (
   <div data-tour="table" style={{ ...card, padding: 0, overflowX: 'auto' }}>
     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
       <thead>
@@ -61,7 +71,7 @@ export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey
       <tbody>
         {(!rows || !rows.length) && <tr><td colSpan={columns.length} style={{ padding: 32, textAlign: 'center', color: 'var(--text-muted)', fontWeight: 700 }}>{empty}</td></tr>}
         {(rows || []).map((r, i) => (
-          <tr key={typeof r[rowKey] === 'string' || typeof r[rowKey] === 'number' ? `${r[rowKey]}-${i}` : i}onClick={onRow ? () => onRow(r) : undefined} style={{ borderTop: '1px solid var(--border-main)', cursor: onRow ? 'pointer' : 'default' }}>
+          <tr key={typeof r[rowKey] === 'string' || typeof r[rowKey] === 'number' ? `${r[rowKey]}-${i}` : i}onClick={onRow ? () => onRow(r) : undefined} style={{ borderTop: '1px solid var(--border-main)', cursor: onRow ? 'pointer' : 'default', ...(rowStyle ? rowStyle(r) || {} : {}) }}>
             {columns.map(c => <td key={c.key || c.label} style={{ padding: '10px 14px', textAlign: c.align || 'left', color: 'var(--text-main)', fontWeight: 600, whiteSpace: c.wrap ? 'normal' : 'nowrap' }}>
               {c.render ? c.render(r) : r[c.key]}
             </td>)}
@@ -71,6 +81,15 @@ export const Table = ({ columns, rows, empty = 'Nothing here yet', onRow, rowKey
     </table>
   </div>
 );
+
+// The open tab lives in the address (?tab=...), so a menu sub-option can open it directly.
+export const useUrlTab = (def, keys) => {
+  const [sp, setSp] = useSearchParams();
+  const raw = sp.get('tab');
+  const tab = raw && (!keys || keys.includes(raw)) ? raw : def;
+  const setTab = useCallback((k) => setSp(prev => { const n = new URLSearchParams(prev); n.set('tab', k); return n; }, { replace: true }), [setSp]);
+  return [tab, setTab];
+};
 
 export const Tabs = ({ tabs, value, onChange }) => (
   <div data-tour="tabs" style={{ display: 'flex', gap: 4, background: 'var(--bg-surface)', borderRadius: 14, padding: 5, width: 'fit-content', border: '1px solid var(--border-main)', marginBottom: 18, flexWrap: 'wrap' }}>
@@ -85,7 +104,27 @@ const STATUS_COLORS = {
   posted: ['#dcfce7', '#15803d'], approved: ['#dcfce7', '#15803d'], verified: ['#dcfce7', '#15803d'], paid: ['#dcfce7', '#15803d'], received: ['#dcfce7', '#15803d'], delivered: ['#dcfce7', '#15803d'], closed: ['#e2e8f0', '#334155'], used: ['#e2e8f0', '#334155'], confirmed: ['#dbeafe', '#1d4ed8'], invoiced: ['#e2e8f0', '#334155'],
   pending: ['#fef3c7', '#b45309'], pending_approval: ['#fef3c7', '#b45309'], issued: ['#fef3c7', '#b45309'], draft: ['#f1f5f9', '#475569'], requested: ['#fef3c7', '#b45309'], dispatched: ['#dbeafe', '#1d4ed8'], partly_paid: ['#dbeafe', '#1d4ed8'], partly_delivered: ['#dbeafe', '#1d4ed8'], partially_received: ['#dbeafe', '#1d4ed8'], partially_invoiced: ['#dbeafe', '#1d4ed8'], credit: ['#fee2e2', '#b91c1c'], unpaid: ['#fee2e2', '#b91c1c'],
   cancelled: ['#fee2e2', '#b91c1c'], rejected: ['#fee2e2', '#b91c1c'], reversed: ['#fee2e2', '#b91c1c'], held: ['#f3e8ff', '#7e22ce'],
+  // staff & payroll
+  present: ['#dcfce7', '#15803d'], active: ['#dcfce7', '#15803d'], late: ['#fef3c7', '#b45309'], half_day: ['#ffedd5', '#c2410c'], absent: ['#fee2e2', '#b91c1c'], absent_late: ['#fee2e2', '#b91c1c'],
+  on_leave: ['#dbeafe', '#1d4ed8'], paid_leave: ['#dbeafe', '#1d4ed8'], unpaid_leave: ['#fee2e2', '#b91c1c'], off: ['#f1f5f9', '#475569'], off_day_work: ['#f3e8ff', '#7e22ce'],
+  not_in_yet: ['#f1f5f9', '#475569'], to_come: ['#f1f5f9', '#475569'], not_joined: ['#f1f5f9', '#475569'], inactive: ['#e2e8f0', '#334155'], resigned: ['#e2e8f0', '#334155'], processed: ['#dbeafe', '#1d4ed8'], finalized: ['#dcfce7', '#15803d'],
 };
+// Return mark for a sale or purchase: nothing, "Partly returned" or "Fully returned".
+export const returnState = (returned, total) => {
+  const r = Number(returned || 0), t = Number(total || 0);
+  if (r <= 0) return null;
+  return r >= t - 0.005 ? 'full' : 'part';
+};
+export const ReturnBadge = ({ returned, total }) => {
+  const st = returnState(returned, total);
+  if (!st) return null;
+  return <span data-testid="return-badge"><Badge bg={st === 'full' ? '#fee2e2' : '#ffedd5'} color={st === 'full' ? '#b91c1c' : '#c2410c'}>{st === 'full' ? 'Fully returned' : 'Partly returned'}</Badge></span>;
+};
+export const returnRowStyle = (returned, total) => {
+  const st = returnState(returned, total);
+  return st ? { background: st === 'full' ? 'rgba(239,68,68,0.07)' : 'rgba(249,115,22,0.07)', boxShadow: `inset 3px 0 0 ${st === 'full' ? '#ef4444' : '#f97316'}` } : null;
+};
+
 export const Status = ({ value }) => {
   const [bg, color] = STATUS_COLORS[value] || ['#f1f5f9', '#475569'];
   return <Badge bg={bg} color={color}>{String(value || '').replace(/_/g, ' ')}</Badge>;

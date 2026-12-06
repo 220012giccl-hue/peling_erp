@@ -1,6 +1,7 @@
-// Appearance panel: light / dark / system mode and the accent colour.
+// Appearance panel: light / dark / system mode, the accent colour and the keyboard shortcuts list.
 import React from 'react';
-import { Sun, Moon, Monitor, Check } from 'lucide-react';
+import { Sun, Moon, Monitor, Check, Keyboard } from 'lucide-react';
+import { OPEN_SHORTCUTS } from './ShortcutKeys';
 import { useTheme } from '../context/ThemeContext';
 import { Modal } from './ui';
 
@@ -28,6 +29,11 @@ const Appearance = ({ open, onClose }) => {
         ))}
       </div>
       <div style={{ fontSize: 12, color: 'var(--text-muted)', fontWeight: 600, marginTop: 16 }}>Saved on this device. Each user can pick their own.</div>
+      <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', margin: '20px 0 8px' }}>Keyboard shortcuts</div>
+      <button type="button" data-testid="appearance-shortcuts" onClick={() => { onClose(); window.dispatchEvent(new Event(OPEN_SHORTCUTS)); }}
+        style={{ width: '100%', padding: '12px 14px', borderRadius: 12, border: '1px solid var(--border-main)', background: 'var(--bg-surface)', color: 'var(--text-main)', cursor: 'pointer', fontWeight: 800, fontSize: 14, display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'inherit' }}>
+        <Keyboard size={18} color="var(--theme-primary)" /> Show all shortcuts <span style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>Ctrl + Enter</span>
+      </button>
     </Modal>
   );
 };

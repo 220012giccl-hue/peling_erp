@@ -1,11 +1,12 @@
 // Shopkeeper delivery passes: goods go out on a priced pass during the day, then selected passes become one invoice.
 import React, { useEffect, useMemo, useState } from 'react';
-import { Plus, Printer } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Plus, Printer, ArrowLeft, Eye } from 'lucide-react';
 import { erp } from '../../api';
 import { useGateCheck } from '../../utils/gateCheck';
 import { useAuth } from '../../context/AuthContext';
 import { Page, Button, Field, Modal, Notice, inputStyle, card, errMsg } from '../../components/ui';
-import { Table, Tabs, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, localDay, Status, ApprovalPrompt, approvalKey, printPage } from '../../components/erp/common';
+import { Table, Tabs, useLoad, money, qtyFmt, dateFmt, dateTimeFmt, localDay, Status, ApprovalPrompt, approvalKey, printPage, viewPage, NeedWarehouse } from '../../components/erp/common';
 import LineEditor, { linesPayload } from '../../components/erp/LineEditor';
 import NewCustomerModal from '../../components/erp/NewCustomerModal';
 
@@ -25,7 +26,8 @@ const useApproval = () => {
   return { pending, setPending, catchApproval };
 };
 
-const NewPass = ({ shopkeepers, onClose, onDone, onShopkeeperAdded }) => {
+// asPage: shown on /delivery-passes/new instead of a window.
+const NewPass = ({ shopkeepers, onClose, onDone, onShopkeeperAdded, asPage = false }) => {
   const { can } = useAuth();
   const [customerId, setCustomerId] = useState('');
   const [adding, setAdding] = useState(false);
@@ -57,10 +59,10 @@ const NewPass = ({ shopkeepers, onClose, onDone, onShopkeeperAdded }) => {
   };
 
   return (
-    <Modal open onClose={onClose} title="New gate pass" width={860}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <PassWrap asPage={asPage} onClose={onClose}>
+      <div data-testid="new-pass" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {msg && <Notice type={msg.type}>{msg.text}</Notice>}
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
           <Field label="Shopkeeper">
             <select aria-label="Shopkeeper" style={inputStyle} value={customerId} onChange={e => setCustomerId(e.target.value)}>
               <option value="">Select</option>{shopkeepers.map(s => <option key={s.id} value={s.id}>{s.name}{s.shopName ? ` · ${s.shopName}` : ''}</option>)}
@@ -82,7 +84,26 @@ const NewPass = ({ shopkeepers, onClose, onDone, onShopkeeperAdded }) => {
       </div>
       <NewCustomerModal open={adding} title="New shopkeeper" extra={{ isDailyBilling: true }} onClose={() => setAdding(false)} onCreated={async (c) => { await onShopkeeperAdded(); setCustomerId(c.id); setAdding(false); }} />
       <ApprovalPrompt pending={pending} onClose={() => setPending(null)} onRetry={(p) => { setPending(null); save(false, { credit: p.approvalId }); }} />
-    </Modal>
+    </PassWrap>
+  );
+};
+
+const PassWrap = ({ asPage, onClose, children }) => (asPage
+  ? <div style={{ ...card, maxWidth: 1000 }}>{children}</div>
+  : <Modal open onClose={onClose} title="New gate pass" width={860}>{children}</Modal>);
+
+// New shopkeeper pass on its own page: /delivery-passes/new
+export const NewPassPage = () => {
+  const navigate = useNavigate();
+  const shopkeepers = useLoad(() => erp.get('/delivery-passes/shopkeepers').then(r => r.data));
+  return (
+    <Page title="New shopkeeper pass" subtitle="Goods go out on a priced pass now; selected passes become one invoice later."
+      actions={<Button variant="ghost" onClick={() => navigate('/delivery-passes')}><ArrowLeft size={15} /> Back to passes</Button>}>
+      <NeedWarehouse>
+        <NewPass asPage shopkeepers={shopkeepers.data || []} onShopkeeperAdded={shopkeepers.reload} onClose={() => navigate('/delivery-passes')}
+          onDone={(text) => navigate(`/delivery-passes?saved=${encodeURIComponent(text)}`)} />
+      </NeedWarehouse>
+    </Page>
   );
 };
 
@@ -113,6 +134,7 @@ const PassDetail = ({ id, onClose, onChanged }) => {
           {msg && <Notice type={msg.type}>{msg.text}</Notice>}
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', color: 'var(--text-main)' }}>
             <div><b>{p.partyName}</b> · {dateTimeFmt(p.issuedAt)} · Issued by {p.Issuer?.name} <Status value={passState(p)} />{p.revision > 0 && <b> · Revised {p.revision}</b>}</div>
+            <Button variant="ghost" onClick={() => viewPage(`/print/gatepass/${p.id}`)}><Eye size={15} /> View</Button>
             <Button variant="ghost" onClick={() => printPass(p.id)}><Printer size={15} /> Print</Button>
           </div>
           {p.BilledInvoice && <Notice type="info">Billed on invoice {p.BilledInvoice.docNo}. This pass is locked.</Notice>}
@@ -183,6 +205,17 @@ const BillPasses = ({ shopkeeper, onClose, onChanged, onView, refresh }) => {
   const paymentList = Object.entries(payments).filter(([, v]) => Number(v) > 0).map(([method, amount]) => ({ method, amount: Number(amount) }));
   const paid = paymentList.reduce((a, p) => a + p.amount, 0);
   const toggle = (id) => setPicked(chosen.includes(id) ? chosen.filter(x => x !== id) : [...chosen, id]);
+  const waiting = (list.data || []).filter(p => gateCheck && p.status === 'issued');
+  // A user with the gate right may verify a pass here (same as on the Gate check screen); it becomes billable at once.
+  const verify = async (p) => {
+    setSaving(true); setMsg(null);
+    try {
+      await erp.post(`/gate-passes/${p.id}/verify`, {});
+      setPicked(picked ? [...picked, p.id] : null);
+      await list.reload();
+      setMsg({ type: 'success', text: `Pass ${p.docNo} verified. It can now be ticked for the invoice.` });
+    } catch (e) { setMsg({ type: 'error', text: errMsg(e) }); } finally { setSaving(false); }
+  };
 
   const save = async (print, given = approvals) => {
     setSaving(true); setMsg(null);
@@ -198,13 +231,32 @@ const BillPasses = ({ shopkeeper, onClose, onChanged, onView, refresh }) => {
     <Modal open onClose={onClose} title={`Unbilled passes · ${shopkeeper.name}`} width={1040}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         {msg && <Notice type={msg.type}>{msg.text}</Notice>}
+        {can('deliverypass.bill') && (!warehouseId || warehouseId === 'all') && (
+          <Notice type="warn">Choose a warehouse at the top (not "All warehouses") to tick passes and make the invoice.</Notice>
+        )}
+        {canBill && waiting.length > 0 && (
+          <div data-testid="passes-waiting-note"><Notice type="warn">
+            {waiting.length} pass{waiting.length === 1 ? ' is' : 'es are'} waiting at the gate ({waiting.map(p => p.docNo).join(', ')}). Gate check is on, so a pass can be ticked
+            for the invoice only after the gate keeper verifies it on the Gate check screen{can('gatepass.verify') ? ', or press "Verify at gate" on its row if the goods have left' : ''}.
+          </Notice></div>
+        )}
         <Table rows={list.data || []} empty={list.loading ? 'Loading...' : 'No unbilled passes'} columns={[
-          ...(canBill ? [{ label: '', render: p => <input type="checkbox" aria-label={`Select ${p.docNo}`} disabled={!billable(p)} checked={chosen.includes(p.id)} onChange={() => toggle(p.id)} /> }] : []),
+          ...(canBill ? [{ key: 'pick', label: ready.length > 1 ? <input type="checkbox" aria-label="Select all ready passes" checked={chosen.length === ready.length} onChange={() => setPicked(chosen.length === ready.length ? [] : ready)} /> : '', render: p => (
+            <input type="checkbox" aria-label={`Select ${p.docNo}`} disabled={!billable(p)} title={billable(p) ? '' : 'Waiting at the gate: verify it first'}
+              checked={chosen.includes(p.id)} onChange={() => toggle(p.id)} style={{ width: 18, height: 18, cursor: billable(p) ? 'pointer' : 'not-allowed' }} />
+          ) }] : []),
           { label: 'Pass', render: p => <b>{p.docNo}</b> }, { label: 'Date & time', render: p => dateTimeFmt(p.issuedAt) },
           { label: 'Items', wrap: true, render: p => p.Items.filter(i => Number(i.qty) > 0).map(i => `${i.ProductVariant?.sizeLabel} × ${qtyFmt(i.qty)} ${i.Unit?.code}`).join(', ') },
           { label: 'Status', render: p => <Status value={p.status === 'issued' && gateCheck ? 'waiting_at_gate' : p.status} /> },
           { label: 'Amount', align: 'right', render: p => money(p.totalAmount) },
-          { label: '', render: p => <Button variant="ghost" style={small} onClick={() => onView(p.id)}>View</Button> },
+          { label: '', render: p => (
+            <span style={{ display: 'inline-flex', gap: 6 }}>
+              {gateCheck && p.status === 'issued' && can('gatepass.verify') && warehouseId && warehouseId !== 'all' && (
+                <Button data-testid={`verify-${p.docNo}`} variant="ghost" style={small} disabled={saving} onClick={() => verify(p)}>Verify at gate</Button>
+              )}
+              <Button variant="ghost" style={small} onClick={() => onView(p.id)}>View</Button>
+            </span>
+          ) },
         ]} />
         {canBill && preview && <>
           <b style={{ color: 'var(--text-main)' }}>Invoice lines</b>
@@ -244,8 +296,8 @@ const ShopkeeperPasses = () => {
   const { can, warehouseId } = useAuth();
   const oneBranch = warehouseId && warehouseId !== 'all';
   const [tab, setTab] = useState('unbilled');
-  const [msg, setMsg] = useState(null);
-  const [creating, setCreating] = useState(false);
+  const navigate = useNavigate();
+  const [msg, setMsg] = useState(() => { const t = new URLSearchParams(window.location.search).get('saved'); return t ? { type: 'success', text: t } : null; });
   const [billing, setBilling] = useState(null);
   const [viewing, setViewing] = useState(null);
   const [version, setVersion] = useState(0);
@@ -257,7 +309,7 @@ const ShopkeeperPasses = () => {
   const passes = useLoad(() => (tab === 'days' ? erp.get('/delivery-passes', { from, to, ...(customerId ? { customerId } : {}), ...(state ? { state } : {}) }).then(r => r.data) : Promise.resolve([])), [tab, from, to, customerId, state, version]);
   const history = useLoad(() => (tab === 'history' ? erp.get('/delivery-passes/history', { from, to }).then(r => r.data) : Promise.resolve([])), [tab, from, to, version]);
   const changed = () => setVersion(v => v + 1);
-  const done = (text) => { setMsg({ type: 'success', text }); setCreating(false); changed(); };
+  const done = (text) => { setMsg({ type: 'success', text }); changed(); };
   const pending = (shopkeepers.data || []).filter(s => s.passes > 0);
   const days = useMemo(() => {
     const out = [];
@@ -279,7 +331,7 @@ const ShopkeeperPasses = () => {
       {msg && <div style={{ marginBottom: 12 }}><Notice type={msg.type}>{msg.text}</Notice></div>}
       <div data-tour="pass-actions" style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <Tabs value={tab} onChange={setTab} tabs={[{ key: 'unbilled', label: 'Unbilled' }, { key: 'days', label: 'Day-wise history' }, { key: 'history', label: 'Edit history', show: can('audit.view') }]} />
-        {can('deliverypass.create') && oneBranch && <Button onClick={() => setCreating(true)}><Plus size={15} /> New pass</Button>}
+        {can('deliverypass.create') && oneBranch && <Button data-testid="new-shop-pass" onClick={() => navigate('/delivery-passes/new')}><Plus size={15} /> New pass</Button>}
       </div>
       {can('deliverypass.create') && !oneBranch && <div style={{ marginBottom: 12 }}><Notice type="warn">Select one warehouse in the sidebar to issue or bill passes.</Notice></div>}
 
@@ -326,7 +378,6 @@ const ShopkeeperPasses = () => {
         </>
       )}
 
-      {creating && <NewPass shopkeepers={shopkeepers.data || []} onShopkeeperAdded={shopkeepers.reload} onClose={() => setCreating(false)} onDone={done} />}
       {billing && <BillPasses shopkeeper={billing} refresh={version} onClose={() => setBilling(null)} onView={setViewing} onChanged={(text) => { setMsg({ type: 'success', text }); changed(); }} />}
       {viewing && <PassDetail id={viewing} onClose={() => setViewing(null)} onChanged={changed} />}
     </Page>

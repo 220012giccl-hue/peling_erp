@@ -1,10 +1,10 @@
 // Purchase module: PO → GRN → bill → payment, and purchase returns. Multi-Warehouse-Plan §5.
 const express = require('express');
-const { Op } = require('sequelize');
+const { Op, fn, col } = require('sequelize');
 const {
   PurchaseOrder, PurchaseOrderItem, GoodsReceipt, GoodsReceiptItem, PurchaseBill, PurchaseBillItem,
   PurchaseReturn, PurchaseReturnItem, SupplierPayment, SupplierPaymentAllocation,
-  Supplier, ProductVariant, Product, VariantUnit, Unit, Warehouse, Expense, ExpenseCategory, WarehouseStock,
+  Supplier, ProductVariant, Product, VariantUnit, Unit, Warehouse, Expense, ExpenseCategory, WarehouseStock, User,
 } = require('../models');
 const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
@@ -29,7 +29,7 @@ router.use(auth, warehouseScope);
 const itemInclude = { model: ProductVariant, include: [{ model: Product, attributes: ['id', 'name', 'code'] }] };
 const lines = (Model) => ({ model: Model, as: 'Items', include: [itemInclude, { model: Unit, attributes: ['code'] }] });
 const editableLines = () => ({ model: PurchaseOrderItem, as: 'Items', include: [{ model: ProductVariant, include: [{ model: Product, attributes: ['id', 'name', 'code'] }, { model: VariantUnit, as: 'Units', include: [Unit] }] }, { model: Unit, attributes: ['code'] }] });
-const orderInclude = () => [Supplier, editableLines(), { model: Warehouse, attributes: ['code', 'name'] }, { model: Warehouse, as: 'DeliveryWarehouse', attributes: ['id', 'code', 'name'] }];
+const orderInclude = () => [Supplier, editableLines(), { model: Warehouse, attributes: ['code', 'name'] }, { model: Warehouse, as: 'DeliveryWarehouse', attributes: ['id', 'code', 'name'] }, { model: User, as: 'Creator', attributes: ['name'] }];
 
 async function factorOf(variantId, unitId, t) {
   const vu = await VariantUnit.findOne({ where: { variantId, unitId }, transaction: t });
@@ -287,7 +287,22 @@ router.get('/bills', permit.any(['pbill.create', 'po.view', 'spay.create']), han
   const where = scopeWhere(req);
   if (req.query.supplierId) where.supplierId = req.query.supplierId;
   if (req.query.unpaid === '1') Object.assign(where, { status: 'posted', dueAmount: { [Op.gt]: 0 } });
-  return PurchaseBill.findAll({ where, include: [Supplier, lines(PurchaseBillItem), { model: PurchaseOrder, as: 'Order', attributes: ['docNo'] }], order: [['createdAt', 'DESC']], ...page(req, 1000) });
+  const bills = await PurchaseBill.findAll({ where, include: [Supplier, lines(PurchaseBillItem), { model: PurchaseOrder, as: 'Order', attributes: ['docNo'] }], order: [['createdAt', 'DESC']], ...page(req, 1000) });;
+  // Value returned to the supplier against each purchase (not cancelled), for the "returned" mark on the list.
+  const ids = bills.map(b => b.id);
+  const sums = ids.length ? await PurchaseReturn.findAll({ attributes: ['purchaseBillId', [fn('SUM', col('totalAmount')), 'amt']], where: { purchaseBillId: ids, status: { [Op.ne]: 'cancelled' } }, group: ['purchaseBillId'], raw: true }) : [];
+  const byBill = Object.fromEntries(sums.map(r => [r.purchaseBillId, Number(r.amt || 0)]));
+  return bills.map(b => Object.assign(b.toJSON(), { returnedAmount: byBill[b.id] || 0 }));
+}));
+
+// One purchase with its lines, for the View / Print page.
+router.get('/bills/:id', permit.any(['pbill.create', 'po.view', 'spay.create']), handle(async (req) => {
+  const bill = await PurchaseBill.findByPk(req.params.id, { include: [Supplier, lines(PurchaseBillItem), { model: Warehouse, attributes: ['code', 'name'] },
+    { model: PurchaseOrder, as: 'Order', attributes: ['docNo'] }, { model: User, as: 'Creator', attributes: ['name'] }] });
+  if (!bill) throw fail('Purchase not found', 404);
+  const ids = req.scope?.warehouseIds;
+  if (ids && !ids.includes(bill.warehouseId)) throw fail('Purchase belongs to another warehouse', 403);
+  return protect(req, bill);
 }));
 
 async function postBill(bill, t) {
@@ -337,7 +352,10 @@ router.get('/last-rates', permit.any(['po.create', 'pbill.create']), handle(asyn
       continue;
     }
     const st = await WarehouseStock.findOne({ where: { variantId, lastPurchaseCost: { [Op.gt]: 0 } }, order: [['updatedAt', 'DESC']] });
-    if (st) out[variantId] = { ratePcs: Number(st.lastPurchaseCost), source: 'stock' };
+    if (st) { out[variantId] = { ratePcs: Number(st.lastPurchaseCost), source: 'stock' }; continue; }
+    // Never bought: the purchase price typed on the item.
+    const v = await ProductVariant.findByPk(variantId, { attributes: ['purchasePrice'] });
+    if (v && Number(v.purchasePrice) > 0) out[variantId] = { ratePcs: Number(v.purchasePrice), source: 'item' };
   }
   return out;
 }));
@@ -566,7 +584,46 @@ async function approveBillMismatch(id, t) {
 
 // ---------------- purchase returns ----------------
 router.get('/returns', permit.any(['preturn.create', 'po.view']), handle(async (req) =>
-  protect(req, await PurchaseReturn.findAll({ where: scopeWhere(req), include: [Supplier, lines(PurchaseReturnItem)], order: [['createdAt', 'DESC']], ...page(req) }))));
+  protect(req, await PurchaseReturn.findAll({ where: scopeWhere(req), include: [Supplier, lines(PurchaseReturnItem), { model: PurchaseBill, as: 'Bill', attributes: ['id', 'docNo', 'supplierBillNo'] }], order: [['createdAt', 'DESC']], ...page(req) }))));
+
+router.get('/returns/:id', permit.any(['preturn.create', 'po.view']), handle(async (req) => {
+  const ret = await PurchaseReturn.findByPk(req.params.id, { include: [Supplier, lines(PurchaseReturnItem), { model: Warehouse, attributes: ['code', 'name'] },
+    { model: PurchaseBill, as: 'Bill', attributes: ['id', 'docNo', 'supplierBillNo'] }, { model: User, as: 'Creator', attributes: ['name'] }] });
+  if (!ret) throw fail('Purchase return not found', 404);
+  const ids = req.scope?.warehouseIds;
+  if (ids && !ids.includes(ret.warehouseId)) throw fail('Return belongs to another warehouse', 403);
+  return protect(req, ret);
+}));
+
+// What can still go back to the supplier from one purchase: pieces bought (with bonus) minus returns not cancelled.
+async function returnable(billId, t) {
+  const bill = await PurchaseBill.findByPk(billId, { include: [lines(PurchaseBillItem), Supplier], transaction: t });
+  if (!bill) throw fail('Purchase not found', 404);
+  const prev = await PurchaseReturnItem.findAll({ include: [{ model: PurchaseReturn, where: { purchaseBillId: bill.id, status: { [Op.ne]: 'cancelled' } }, attributes: [] }], attributes: ['variantId', 'qtyPcs'], raw: true, transaction: t });
+  const back = {};
+  for (const p of prev) back[p.variantId] = (back[p.variantId] || 0) + Number(p.qtyPcs);
+  const bought = {};
+  for (const it of bill.Items) bought[it.variantId] = (bought[it.variantId] || 0) + Number(it.qtyPcs);
+  return { bill, bought, back };
+}
+router.get('/bills/:id/returnable', permit('preturn.create'), handle(async (req) => {
+  const { bill, bought, back } = await returnable(req.params.id);
+  const wids = req.scope?.warehouseId ? [req.scope.warehouseId] : req.scope?.warehouseIds;
+  if (wids && !wids.includes(bill.warehouseId)) throw fail('Purchase belongs to another warehouse', 403);
+  const used = {};
+  return protect(req, {
+    id: bill.id, docNo: bill.docNo, supplierBillNo: bill.supplierBillNo, supplierId: bill.supplierId, supplierName: bill.Supplier?.name, status: bill.status, billDate: bill.billDate,
+    lines: bill.Items.map(it => {
+      // pieces left for this size, shared by its lines in order
+      const left = Math.max(0, bought[it.variantId] - (back[it.variantId] || 0) - (used[it.variantId] || 0));
+      const linePcs = Math.min(Number(it.qtyPcs), left);
+      used[it.variantId] = (used[it.variantId] || 0) + linePcs;
+      const net = Number(it.qty) ? Number(it.lineTotal) / Number(it.qty) : Number(it.rate); // per unit after discount and tax (bonus is free)
+      return { variantId: it.variantId, unitId: it.unitId, unit: it.Unit?.code, factor: Number(it.factor), ProductVariant: it.ProductVariant,
+        boughtQty: Number(it.qty), bonusQty: Number(it.bonusQty || 0), returnedPcs: back[it.variantId] || 0, leftQty: Math.floor((linePcs / Number(it.factor)) * 1000) / 1000, rate: Math.round(net * 100) / 100 };
+    }),
+  });
+}));
 
 async function approveReturn(ret, userId, t) {
   for (const it of ret.Items) {
@@ -591,6 +648,22 @@ router.post('/returns', permit('preturn.create'), handle(async (req) => tx(async
   const { supplierId, purchaseBillId, reason } = req.body;
   const items = (req.body.items || []).filter(i => Number(i.qty) > 0);
   if (!supplierId || !items.length) throw fail('Select a supplier and items');
+  if (purchaseBillId) {
+    // Against a purchase: same supplier and branch, and never more than what is left of that purchase.
+    const { bill, bought, back } = await returnable(purchaseBillId, t);
+    if (bill.supplierId !== supplierId) throw fail(`Purchase ${bill.docNo} is from another supplier`);
+    if (bill.warehouseId !== warehouseId) throw fail(`Purchase ${bill.docNo} belongs to another warehouse`);
+    if (bill.status !== 'posted') throw fail(`Purchase ${bill.docNo} is not posted`);
+    const now = {};
+    for (const i of items) {
+      const pcs = round3(Number(i.qty) * await factorOf(i.variantId, i.unitId, t));
+      now[i.variantId] = (now[i.variantId] || 0) + pcs;
+      const name = bill.Items.find(x => x.variantId === i.variantId)?.ProductVariant;
+      if (!bought[i.variantId]) throw fail(`${(await ProductVariant.findByPk(i.variantId, { include: [Product], transaction: t }))?.Product?.name || 'This item'} is not on purchase ${bill.docNo}`);
+      const left = bought[i.variantId] - (back[i.variantId] || 0);
+      if (now[i.variantId] > left + 1e-6) throw fail(`${name?.Product?.name || 'Item'} ${name?.sizeLabel || ''}: only ${left} pcs are left to return from purchase ${bill.docNo}`.replace(/\s+/g, ' '));
+    }
+  }
   const calc = [];
   for (const i of items) calc.push({ ...i, factor: await factorOf(i.variantId, i.unitId, t), m: docMath.line({ qty: i.qty, rate: i.rate }) });
   const tot = docMath.totals(calc.map(c => c.m));

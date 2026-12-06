@@ -1,11 +1,13 @@
 // Bulk import / export for a screen (items, customers, suppliers, purchases):
 // "Template" (Excel with an Instructions sheet, or CSV), "Import" (Excel or CSV, checked first, then confirmed)
 // and "Export" (Excel or CSV). Column names in the file may be the label ("Item name") or the key ("itemName").
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { Upload, Download, FileSpreadsheet, ChevronDown } from 'lucide-react';
 import { erp } from '../../api';
 import { Button, Modal, Notice, errMsg } from '../ui';
+import { wrongLayout, layoutTitle } from './dataColumns';
 
 const today = () => {
   const d = new Date();
@@ -68,28 +70,55 @@ export async function readSheet(file) {
   return { headers, rows };
 }
 
+// The drop-down opens in a layer over the page (portal, fixed position) and is kept inside the window:
+// it moves left / right to fit and opens upwards when there is no room below, so no option is ever cut off.
 const Menu = ({ label, icon, items, testId }) => {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
   const ref = useRef(null);
+  const menuRef = useRef(null);
+  const place = () => {
+    const b = ref.current?.getBoundingClientRect();
+    const m = menuRef.current;
+    if (!b) return;
+    const w = Math.min(Math.max(220, m?.offsetWidth || 220), window.innerWidth - 16);
+    const h = m?.offsetHeight || 0;
+    let left = b.right - w;                                     // right edges lined up, like before
+    left = Math.max(8, Math.min(left, window.innerWidth - w - 8)); // never past either side
+    const below = window.innerHeight - b.bottom - 8;
+    const up = h > below - 6 && b.top > below;                  // no room below: open upwards
+    const maxH = Math.max(120, (up ? b.top : below) - 14);
+    setPos({ left, width: w, maxH, ...(up ? { bottom: window.innerHeight - b.top + 6 } : { top: b.bottom + 6 }) });
+  };
+  useLayoutEffect(() => { if (open) place(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!open) return undefined;
-    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const close = (e) => { if (!ref.current?.contains(e.target) && !menuRef.current?.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    const move = (e) => { if (!menuRef.current?.contains(e.target)) setOpen(false); };
     document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
+    document.addEventListener('keydown', esc);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', move, true);
+    return () => {
+      document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc);
+      window.removeEventListener('resize', place); window.removeEventListener('scroll', move, true);
+    };
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div ref={ref} style={{ position: 'relative', display: 'inline-block' }}>
       <Button variant="ghost" data-testid={testId} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>{icon} {label} <ChevronDown size={14} /></Button>
-      {open && (
-        <div role="menu" style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 60, minWidth: 220, background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, boxShadow: '0 12px 32px rgba(15,23,42,0.18)', padding: 6 }}>
+      {open && createPortal(
+        <div ref={menuRef} role="menu" style={{ position: 'fixed', zIndex: 1000, left: pos?.left ?? -9999, top: pos?.top, bottom: pos?.bottom, minWidth: 220, maxWidth: 'calc(100vw - 16px)', maxHeight: pos?.maxH, overflowY: 'auto', visibility: pos ? 'visible' : 'hidden', background: 'var(--bg-surface)', border: '1px solid var(--border-main)', borderRadius: 12, boxShadow: '0 12px 32px rgba(15,23,42,0.18)', padding: 6, boxSizing: 'border-box' }}>
           {items.map(it => (
             <button key={it.label} role="menuitem" type="button" onClick={() => { setOpen(false); it.onClick(); }}
-              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', border: 'none', background: 'transparent', color: 'var(--text-main)', fontWeight: 700, fontSize: 13, borderRadius: 8, cursor: 'pointer' }}>
+              style={{ display: 'block', width: '100%', textAlign: 'left', padding: '9px 12px', border: 'none', background: 'transparent', color: 'var(--text-main)', fontWeight: 700, fontSize: 13, borderRadius: 8, cursor: 'pointer', whiteSpace: 'normal' }}>
               {it.label}
               {it.hint && <div style={{ fontWeight: 500, fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{it.hint}</div>}
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
@@ -126,23 +155,25 @@ export const DataTools = ({ name, title, columns, examples = [], importUrl, mapR
   const fileRef = useRef(null);
   const label = (c) => c.label || c.key;
 
-  const example = (ex) => columns.map(c => ex[c.key] ?? '');
+  // Owner decision: the template is clean, only the column names in row 1 (no sample rows, no extra sheet).
+  // What each column means is shown in the import window and the review.
   const template = (type) => {
-    const data = [columns.map(label), ...examples.map(example)];
-    const instructions = [
-      [`${title} import template`],
-      [guide || `Enter one row per record on the "${title}" sheet. Keep the column names in row 1.`],
-      ['The example rows are skipped automatically. Replace them with your own data or delete them.'],
-      ['Columns marked "Required" must be filled. Leave optional columns empty when they do not apply.'],
-      [],
-      ['Column', 'Required', 'What to enter', 'Example'],
-      ...columns.map(c => [label(c), c.required ? 'Required' : 'Optional', c.help || '', cellText(c.example ?? examples[0]?.[c.key])]),
-    ];
-    writeBook(`${name}-import-template`, [{ name: title, rows: data }, { name: 'Instructions', rows: instructions }], type);
+    writeBook(`${name}-import-template`, [{ name: title, rows: [columns.map(label)] }], type);
   };
 
-  const doExport = async (type, getRows = exportRows, file = name) => {
-    const cols = exportColumns || columns;
+  // Export asks which columns to put in the file (remembered per screen in this browser).
+  const allExportCols = exportColumns || columns;
+  const colStore = `erp_export_cols:${name}`;
+  const [colPick, setColPick] = useState(null); // { type, getRows, file, chosen: Set(keys) }
+  const askColumns = (type, getRows = exportRows, file = name) => {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(colStore) || 'null'); } catch { saved = null; }
+    const keys = allExportCols.map(c => c.key);
+    const chosen = new Set(Array.isArray(saved) && saved.some(k => keys.includes(k)) ? saved.filter(k => keys.includes(k)) : keys);
+    setColPick({ type, getRows, file, chosen });
+  };
+  const doExport = async (type, getRows = exportRows, file = name, chosen = null) => {
+    const cols = chosen ? allExportCols.filter(c => chosen.has(c.key)) : allExportCols;
     try {
       const rows = await getRows();
       if (!rows.length) { setReview({ error: 'There is nothing to export.' }); return; }
@@ -159,6 +190,13 @@ export const DataTools = ({ name, title, columns, examples = [], importUrl, mapR
       const headerKey = Object.fromEntries(sheet.headers.map(h => [h, byNorm.get(normKey(h))]));
       const present = new Set(Object.values(headerKey).filter(Boolean));
       const missing = columns.filter(c => c.required && !present.has(c.key)).map(label);
+      // A file made for another screen is stopped before anything is checked or saved.
+      const wrong = wrongLayout(name, sheet.headers);
+      if (wrong) {
+        throw new Error(wrong.title
+          ? `This looks like a ${wrong.title} file, not a ${layoutTitle(name)} file. Import it on the ${wrong.where} screen, or download the ${layoutTitle(name)} template here.`
+          : `The columns of this file do not match the ${layoutTitle(name)} template. Download the template here and fill it in.`);
+      }
       if (!sheet.rows.length) throw new Error('The file has no data rows. Fill in the template and try again.');
       if (missing.length) throw new Error(`The file is missing the column${missing.length > 1 ? 's' : ''} ${missing.map(m => `"${m}"`).join(', ')}. Download the template to see the correct format.`);
       const exampleKeys = examples.map(ex => columns.map(c => cellText(ex[c.key])).join('\u0001'));
@@ -231,11 +269,38 @@ export const DataTools = ({ name, title, columns, examples = [], importUrl, mapR
       )}
       {canExport && exportRows && (
         <Menu testId={`${name}-export`} label="Export" icon={<Download size={15} />} items={[
-          { label: 'Excel (.xlsx)', onClick: () => doExport('xlsx') },
-          { label: 'CSV (.csv)', onClick: () => doExport('csv') },
-          ...moreExports.map(x => ({ label: x.label, onClick: () => doExport('xlsx', x.rows, x.file || name) })),
+          { label: 'Excel (.xlsx)', onClick: () => askColumns('xlsx') },
+          { label: 'CSV (.csv)', onClick: () => askColumns('csv') },
+          ...moreExports.map(x => ({ label: x.label, onClick: () => askColumns('xlsx', x.rows, x.file || name) })),
         ]} />
       )}
+
+      <Modal open={!!colPick} onClose={() => setColPick(null)} title={`Export · ${title}`} width={620}>
+        {colPick && (
+          <div data-testid="export-columns" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>Choose the columns to put in the file. The rows follow the filters on the screen.</div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <Button type="button" variant="ghost" style={{ padding: '6px 12px' }} onClick={() => setColPick({ ...colPick, chosen: new Set(allExportCols.map(c => c.key)) })}>Select all</Button>
+              <Button type="button" variant="ghost" style={{ padding: '6px 12px' }} onClick={() => setColPick({ ...colPick, chosen: new Set() })}>Clear</Button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 6, maxHeight: 340, overflow: 'auto' }}>
+              {allExportCols.map(c => (
+                <label key={c.key} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13, fontWeight: 600, color: 'var(--text-main)', padding: '6px 8px', borderRadius: 8, background: 'var(--bg-body)', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={colPick.chosen.has(c.key)} onChange={e => { const n = new Set(colPick.chosen); if (e.target.checked) n.add(c.key); else n.delete(c.key); setColPick({ ...colPick, chosen: n }); }} />
+                  {label(c)}
+                </label>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <Button type="button" variant="ghost" onClick={() => setColPick(null)}>Cancel</Button>
+              <Button type="button" data-testid="export-go" disabled={!colPick.chosen.size} onClick={() => {
+                try { localStorage.setItem(colStore, JSON.stringify([...colPick.chosen])); } catch { /* ignore */ }
+                const p = colPick; setColPick(null); doExport(p.type, p.getRows, p.file, p.chosen);
+              }}>Export {colPick.chosen.size} column{colPick.chosen.size === 1 ? '' : 's'} ({colPick.type === 'csv' ? 'CSV' : 'Excel'})</Button>
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <Modal open={!!review} onClose={() => !busy && setReview(null)} title={review?.done ? `Import complete · ${title}` : `Review import · ${title}`} width={860}>
         {review && (

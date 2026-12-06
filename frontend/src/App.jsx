@@ -14,6 +14,7 @@ import {
 } from 'framer-motion';
 
 import Sidebar from './components/Sidebar';
+import ShortcutKeys from './components/ShortcutKeys';
 import ThemeToggle from './components/ThemeToggle';
 import NotificationCenter from './components/NotificationCenter';
 import TourProvider from './components/tour/Tour';
@@ -53,11 +54,21 @@ import Items from './pages/erp/Items';
 import Stock from './pages/erp/Stock';
 import Purchases from './pages/erp/Purchases';
 import PurchaseOrderForm from './pages/erp/PurchaseOrderForm';
+import ItemForm from './pages/erp/ItemForm';
+import ErpExpenses, { ExpenseNew } from './pages/erp/Expenses';
+import Staff, { StaffForm, Payslip as StaffPayslip } from './pages/erp/Staff';
+import { PurchaseNew, PurchaseReturnNew } from './pages/erp/PurchaseEntry';
+import { SaleDocNew, SaleDocView } from './pages/erp/SaleDocs';
+import { CustomerForm, ReceiptNew } from './pages/erp/CustomerForm';
+import { SupplierPaymentNew } from './components/erp/SupplierPayments';
+import { UserNew, UserPage } from './components/users/UserManager';
+import SupplierForm from './pages/erp/SupplierForm';
+import StockAdjustmentForm from './pages/erp/StockAdjustmentForm';
 import { RetailPOS, Wholesale } from './pages/erp/Sell';
-import Invoices from './pages/erp/Invoices';
+import Invoices, { InvoicePage, ReturnPick, OpenReturnPage } from './pages/erp/Invoices';
 import ErpCustomers from './pages/erp/Customers';
 import Transfers from './pages/erp/Transfers';
-import Gate from './pages/erp/Gate';
+import Gate, { ManualPass } from './pages/erp/Gate';
 import Cash from './pages/erp/Cash';
 import Approvals from './pages/erp/Approvals';
 import ErpReports from './pages/erp/ErpReports';
@@ -65,7 +76,7 @@ import BusinessSettings from './pages/erp/BusinessSettings';
 import PrintDoc from './pages/erp/PrintDoc';
 import PrintStatement from './pages/erp/PrintStatement';
 import ErpCredit from './pages/erp/Credit';
-import ShopkeeperPasses from './pages/erp/ShopkeeperPasses';
+import ShopkeeperPasses, { NewPassPage } from './pages/erp/ShopkeeperPasses';
 import Welcome from './pages/erp/Welcome';
 
 // ======================================================
@@ -238,6 +249,8 @@ function AppContent() {
       {/* ==================================================
           SIDEBAR
       ================================================== */}
+
+      <ShortcutKeys />
 
       <Sidebar
         onLogout={logout}
@@ -636,7 +649,6 @@ function AppContent() {
               <Route path="/inventory" element={<Navigate to="/items" replace />} />
               <Route path="/returns" element={<Navigate to="/invoices" replace />} />
               <Route path="/suppliers" element={<Navigate to="/purchases" replace />} />
-              <Route path="/expenses" element={<Navigate to="/cash" replace />} />
               <Route path="/reports" element={<Navigate to="/business-reports" replace />} />
               <Route path="/revenue" element={<Navigate to="/customers" replace />} />
               <Route path="/manager" element={<Navigate to="/" replace />} />
@@ -649,6 +661,53 @@ function AppContent() {
                   MULTI-WAREHOUSE ERP
               ======================================== */}
 
+              <Route path="/invoices/returns/new" element={<PrivateRoute perm={['sreturn.create']}><PageTransition><ReturnPick /></PageTransition></PrivateRoute>} />
+              <Route path="/invoices/returns/open" element={<PrivateRoute perm={['sreturn.create']}><PageTransition><OpenReturnPage /></PageTransition></PrivateRoute>} />
+              <Route path="/invoices/:id" element={<PrivateRoute perm={['sale.view', 'sale.viewAll']}><PageTransition><InvoicePage /></PageTransition></PrivateRoute>} />
+              <Route path="/warehouses/:wid" element={<PrivateRoute perm={['warehouse.manage', 'warehouse.edit']}><PageTransition><Warehouses /></PageTransition></PrivateRoute>} />
+              <Route path="/gate/manual" element={<PrivateRoute perm={['gatepass.issue']}><PageTransition><ManualPass /></PageTransition></PrivateRoute>} />
+              <Route path="/stock/quick-adjust" element={<PrivateRoute perm={['stock.adjust.request']}><PageTransition><Stock entry="adjust" /></PageTransition></PrivateRoute>} />
+              <Route path="/stock/count/new" element={<PrivateRoute perm={['stock.count']}><PageTransition><Stock entry="count" /></PageTransition></PrivateRoute>} />
+              <Route path="/delivery-passes/new" element={<PrivateRoute perm={['deliverypass.create']}><PageTransition><NewPassPage /></PageTransition></PrivateRoute>} />
+              <Route path="/users/new" element={<PrivateRoute perm={['user.create']}><PageTransition><UserNew /></PageTransition></PrivateRoute>} />
+              <Route path="/users/:id" element={<PrivateRoute perm={['user.view']}><PageTransition><UserPage /></PageTransition></PrivateRoute>} />
+              <Route path="/cash/supplier-payments/new" element={<PrivateRoute perm={['spay.create']}><PageTransition><SupplierPaymentNew /></PageTransition></PrivateRoute>} />
+              <Route path="/customers/new" element={<PrivateRoute perm={['customer.manage']}><PageTransition><CustomerForm /></PageTransition></PrivateRoute>} />
+              <Route path="/customers/receipt/new" element={<PrivateRoute perm={['receipt.create']}><PageTransition><ReceiptNew /></PageTransition></PrivateRoute>} />
+              <Route path="/customers/:id" element={<PrivateRoute perm={['customer.view']}><PageTransition><CustomerForm /></PageTransition></PrivateRoute>} />
+              <Route path="/pos/quotes/new" element={<PrivateRoute perm={['quotation.create']}><PageTransition><SaleDocNew /></PageTransition></PrivateRoute>} />
+              <Route path="/wholesale/quotes/new" element={<PrivateRoute perm={['quotation.create']}><PageTransition><SaleDocNew /></PageTransition></PrivateRoute>} />
+              <Route path="/pos/quotes/:id" element={<PrivateRoute perm={['quotation.create', 'sale.view']}><PageTransition><SaleDocView /></PageTransition></PrivateRoute>} />
+              <Route path="/wholesale/quotes/:id" element={<PrivateRoute perm={['quotation.create', 'sale.view']}><PageTransition><SaleDocView /></PageTransition></PrivateRoute>} />
+              <Route path="/wholesale/orders/:id" element={<PrivateRoute perm={['saleorder.create', 'sale.view']}><PageTransition><SaleDocView /></PageTransition></PrivateRoute>} />
+              <Route path="/purchases/new" element={<PrivateRoute perm={['pbill.create']}><PageTransition><PurchaseNew /></PageTransition></PrivateRoute>} />
+              <Route path="/purchases/returns/new" element={<PrivateRoute perm={['preturn.create']}><PageTransition><PurchaseReturnNew /></PageTransition></PrivateRoute>} />
+              <Route path="/staff" element={<PrivateRoute perm={['hr.view', 'hr.manage', 'attendance.manage', 'leave.approve', 'payroll.run']}><PageTransition><Staff /></PageTransition></PrivateRoute>} />
+              <Route path="/staff/new" element={<PrivateRoute perm={['hr.manage']}><PageTransition><StaffForm /></PageTransition></PrivateRoute>} />
+              <Route path="/staff/payslip/:employeeId" element={<PrivateRoute perm={['payroll.run']}><PageTransition><StaffPayslip /></PageTransition></PrivateRoute>} />
+              <Route path="/staff/:id" element={<PrivateRoute perm={['hr.manage']}><PageTransition><StaffForm /></PageTransition></PrivateRoute>} />
+              <Route path="/expenses" element={<PrivateRoute perm={['cash.view', 'expense.create', 'expense.approve']}><PageTransition><ErpExpenses /></PageTransition></PrivateRoute>} />
+              <Route path="/expenses/new" element={<PrivateRoute perm={['expense.create']}><PageTransition><ExpenseNew /></PageTransition></PrivateRoute>} />
+              <Route
+                path="/items/new"
+                element={
+                  <PrivateRoute perm={['product.create']}>
+                    <PageTransition>
+                      <ItemForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/items/:id"
+                element={
+                  <PrivateRoute perm={['product.edit']}>
+                    <PageTransition>
+                      <ItemForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
               <Route
                 path="/items"
                 element={
@@ -661,6 +720,26 @@ function AppContent() {
               />
 
               <Route
+                path="/stock/adjustments/new"
+                element={
+                  <PrivateRoute perm={['stock.adjust.request']}>
+                    <PageTransition>
+                      <StockAdjustmentForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/stock/adjustments/:id"
+                element={
+                  <PrivateRoute perm={['stock.adjust.request', 'stock.adjust.approve']}>
+                    <PageTransition>
+                      <StockAdjustmentForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
                 path="/stock"
                 element={
                   <PrivateRoute perm={['stock.view', 'stock.viewAll']}>
@@ -671,6 +750,26 @@ function AppContent() {
                 }
               />
 
+              <Route
+                path="/purchases/suppliers/new"
+                element={
+                  <PrivateRoute perm={['supplier.manage']}>
+                    <PageTransition>
+                      <SupplierForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
+              <Route
+                path="/purchases/suppliers/:id"
+                element={
+                  <PrivateRoute perm={['supplier.view']}>
+                    <PageTransition>
+                      <SupplierForm />
+                    </PageTransition>
+                  </PrivateRoute>
+                }
+              />
               <Route
                 path="/purchases/orders/new"
                 element={

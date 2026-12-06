@@ -1,13 +1,14 @@
 import React from 'react';
 import { CreditCard, LayoutDashboard, Package, ShoppingCart, Users, Briefcase, LogOut, User, Zap, DollarSign, Shield, Clock, Calendar, Pill, Truck, TrendingDown, Navigation, PieChart, Languages, Bot, FileText, AlertTriangle, Database, Warehouse, ShieldCheck, UserCog, KeyRound, DoorOpen, ClipboardCheck, Settings, Palette } from 'lucide-react';
-import { NavLink } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { isHiddenScreen } from '../utils/features';
 import { useLanguage } from '../context/LanguageContext';
 import { useTheme } from '../context/ThemeContext';
 import Appearance from './Appearance';
 import ThemeToggle from './ThemeToggle';
-import { ChevronsLeft, ChevronsRight } from 'lucide-react';
+import TopNav from './TopNav';
+import { ChevronsLeft, ChevronsRight, ChevronDown } from 'lucide-react';
 import { useBrand } from '../utils/brand';
 import { BrandMark } from '../pages/Landing';
 import { motion } from 'framer-motion';
@@ -33,52 +34,101 @@ const Sidebar = ({ open, onClose }) => {
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
   }, []);
-  const mini = collapsed && desktop;
+  // Wide screens use the top bar (TopNav), so the narrow icon menu is not used any more.
+  const mini = false;
   React.useEffect(() => {
     document.body.classList.toggle('erp-mini', mini);
     return () => document.body.classList.remove('erp-mini');
   }, [mini]);
   const toggleMini = () => setCollapsed(v => { const n = !v; try { localStorage.setItem('erp_sidebar_mini', n ? '1' : '0'); } catch { /* ignore */ } return n; });
 
-  // Business screens are shown by right (role & permission system).
-  const erpItems = [
-    { name: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/', show: canAny(['dashboard.view', 'dashboard.all']) },
-    { name: 'Retail counter', icon: <ShoppingCart size={18} />, path: '/pos', show: can('sale.retail.create') },
-    { name: 'Wholesale', icon: <Truck size={18} />, path: '/wholesale', show: can('sale.wholesale.create') },
-    { name: 'Invoices', icon: <FileText size={18} />, path: '/invoices', show: canAny(['sale.view', 'sale.viewAll']) },
-    { name: 'Customers', icon: <Users size={18} />, path: '/customers', show: can('customer.view') },
-    { name: 'Credit', icon: <CreditCard size={18} />, path: '/credit', show: can('customer.view') },
-    { name: 'Items', icon: <Package size={18} />, path: '/items', show: can('product.view') },
-    { name: 'Stock', icon: <Database size={18} />, path: '/stock', show: canAny(['stock.view', 'stock.viewAll']) },
-    { name: 'Purchases', icon: <TrendingDown size={18} />, path: '/purchases', show: canAny(['po.view', 'grn.create', 'pbill.create', 'supplier.view']) },
-    { name: 'Transfers', icon: <Navigation size={18} />, path: '/transfers', show: canAny(['transfer.request', 'transfer.approve', 'transfer.dispatch', 'transfer.receive']) },
-    { name: 'Gate pass', icon: <ClipboardCheck size={18} />, path: '/delivery-passes', show: can('deliverypass.view') },
-    // The gate keeper screen is hidden unless the Owner turns on "Gate check" (Business settings > Options).
-    { name: 'Gate check', icon: <DoorOpen size={18} />, path: '/gate', show: gateCheck && canAny(['gatepass.view', 'report.gatepass']) },
-    { name: 'Cash & expenses', icon: <DollarSign size={18} />, path: '/cash', show: canAny(['cash.view', 'expense.create', 'expense.approve', 'spay.create']) },
-    { name: 'Approvals', icon: <ClipboardCheck size={18} />, path: '/approvals', show: canAny(['approval.view', 'po.approve', 'stock.adjust.approve', 'expense.approve', 'sale.discount.approve']) },
-    { name: 'Reports', icon: <PieChart size={18} />, path: '/business-reports', show: canAny(['report.sales', 'report.purchase', 'report.stock', 'report.cash', 'report.tax', 'report.gatepass', 'report.profit']) },
-    { name: 'Business settings', icon: <Settings size={18} />, path: '/settings', show: canAny(['settings.view', 'settings.manage']) },
-  ];
+  // Menu groups. Each sub-option opens a screen (and its tab through ?tab=). Nothing is
+  // removed: older screens sit in the group they belong to. Shown by right, as before.
+  const hrRole = (roles) => roles.includes(role);
+  const groups = [
+    { key: 'dashboard', name: 'Dashboard', icon: <LayoutDashboard size={18} />, path: '/', show: canAny(['dashboard.view', 'dashboard.all']) },
+    { key: 'sales', name: 'Sales', icon: <ShoppingCart size={18} />, items: [
+      { name: 'Retail', path: '/pos', show: can('sale.retail.create') },
+      { name: 'Wholesale', path: '/wholesale', show: can('sale.wholesale.create') },
+      { name: 'Quotations', path: '/wholesale?tab=quotes', show: can('quotation.create') && can('sale.wholesale.create') },
+      { name: 'Invoices', path: '/invoices', show: canAny(['sale.view', 'sale.viewAll']) },
+      { name: 'Returns & open return', path: '/invoices?tab=returns', show: canAny(['sale.view', 'sale.viewAll']) },
+      { name: 'Gate passes', path: '/delivery-passes', show: can('deliverypass.view') },
+      // The gate keeper screen shows only when the Owner turns on "Gate check" (Business settings > Options).
+      { name: 'Gate check', path: '/gate', show: gateCheck && canAny(['gatepass.view', 'report.gatepass']) },
+      { name: 'Customers', path: '/customers', show: can('customer.view') },
+    ] },
+    { key: 'purchases', name: 'Purchases', icon: <TrendingDown size={18} />, items: [
+      { name: 'Purchases', path: '/purchases?tab=bills', show: canAny(['pbill.create', 'grn.create', 'po.view']) },
+      { name: 'Purchase orders', path: '/purchases?tab=orders', show: canAny(['po.view', 'po.create']) },
+      { name: 'Purchase returns', path: '/purchases?tab=returns', show: canAny(['po.view', 'pbill.create', 'preturn.create']) },
+      { name: 'Items', path: '/items', show: can('product.view') },
+      { name: 'Suppliers', path: '/purchases?tab=suppliers', show: can('supplier.view') },
+    ] },
+    { key: 'credit', name: 'Credit', icon: <CreditCard size={18} />, path: '/credit', show: can('customer.view') },
+    { key: 'stock', name: 'Stock & adjustments', icon: <Database size={18} />, items: [
+      { name: 'Stock', path: '/stock', show: canAny(['stock.view', 'stock.viewAll']) },
+      { name: 'Stock adjustment', path: '/stock?tab=adjust', show: canAny(['stock.adjust.request', 'stock.adjust.approve']) },
+      { name: 'Stock count', path: '/stock?tab=count', show: canAny(['stock.count', 'stock.count.approve']) },
+      { name: 'Transfers', path: '/transfers', show: canAny(['transfer.request', 'transfer.approve', 'transfer.dispatch', 'transfer.receive']) },
+    ] },
+    { key: 'cash', name: 'Expenses & cash', icon: <DollarSign size={18} />, items: [
+      { name: 'Expenses', path: '/expenses', show: canAny(['cash.view', 'expense.create', 'expense.approve']) },
+      { name: 'Cash accounts', path: '/cash?tab=accounts', show: can('cash.view') },
+      { name: 'Cash book', path: '/cash?tab=book', show: can('cashbook.view') },
+      { name: 'Supplier payments', path: '/cash?tab=supplierPayments', show: can('spay.create') },
+      { name: 'Counter / day close', path: '/cash?tab=sessions', show: canAny(['session.close', 'report.cash']) },
+    ] },
+    { key: 'reports', name: 'Reports', icon: <PieChart size={18} />, path: '/business-reports', show: canAny(['report.sales', 'report.purchase', 'report.stock', 'report.cash', 'report.tax', 'report.gatepass', 'report.profit']) },
+    { key: 'approvals', name: 'Approvals', icon: <ClipboardCheck size={18} />, path: '/approvals', show: canAny(['approval.view', 'po.approve', 'stock.adjust.approve', 'expense.approve', 'sale.discount.approve']) },
+    { key: 'hr', name: 'Staff & payroll', icon: <Briefcase size={18} />, items: [
+      { name: 'Employees', path: '/staff', show: canAny(['hr.view', 'hr.manage', 'payroll.run']) },
+      { name: 'Daily attendance', path: '/staff?tab=attendance', show: canAny(['attendance.manage', 'hr.view', 'hr.manage']) },
+      { name: 'Leaves & approvals', path: '/staff?tab=leaves', show: canAny(['leave.approve', 'hr.view', 'hr.manage']) },
+      { name: 'Payroll', path: '/staff?tab=payroll', show: can('payroll.run') },
+      { name: 'Payroll rules', path: '/staff?tab=rules', show: canAny(['hr.view', 'hr.manage', 'payroll.run']) },
+      { name: t('attendance'), path: '/attendance', show: hrRole(['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses']) && !isHiddenScreen('/attendance') },
+      { name: t('leaves'), path: '/leaves', show: hrRole(['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses']) && !isHiddenScreen('/leaves') },
+      { name: t('payroll'), path: '/payroll', show: hrRole(['admin', 'hr']) && !isHiddenScreen('/payroll') },
+      { name: 'Staff', path: '/employees', show: hrRole(['admin', 'hr', 'manager']) && !isHiddenScreen('/employees') },
+      { name: t('hrCenter'), path: '/hr', show: hrRole(['admin', 'hr']) && !isHiddenScreen('/hr') },
+    ] },
+    { key: 'settings', name: 'Settings', icon: <Settings size={18} />, items: [
+      { name: 'Business settings', path: '/settings', show: canAny(['settings.view', 'settings.manage']) },
+      { name: 'Warehouses', path: '/warehouses', show: can('warehouse.view') },
+      { name: 'Users', path: '/users', show: can('user.view') },
+      { name: 'Leave approvals', path: '/staff?tab=leaves', show: can('leave.approve') },
+      { name: 'Roles & Permissions', path: '/roles', show: canAny(['role.manage', 'user.access.edit']) },
+      { name: 'Change Password', path: '/change-password', show: true },
+    ] },
+  ].map(g => (g.items ? { ...g, items: g.items.filter(i => i.show) } : g))
+    .filter(g => (g.items ? g.items.length > 0 : g.show));
 
-  // HR module (older pages, still shown by old role)
-  const menuItems = [
-    { name: t('hrCenter'),   icon: <Shield size={18} />,           path: '/hr',        roles: ['admin', 'hr'] },
-    { name: 'Staff',         icon: <Briefcase size={18} />,        path: '/employees', roles: ['admin', 'hr', 'manager'] },
-    { name: t('attendance'), icon: <Clock size={18} />,            path: '/attendance', roles: ['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses'] },
-    { name: t('leaves'),     icon: <Calendar size={18} />,         path: '/leaves',    roles: ['admin', 'cashier', 'hr', 'inventory', 'finance', 'staff', 'operations', 'pharmacist', 'expenses'] },
-    { name: t('payroll'),    icon: <DollarSign size={18} />,       path: '/payroll',   roles: ['admin', 'hr'] },
-  ];
+  // Which link is the current screen: same path, and the same tab when the link names one.
+  const loc = useLocation();
+  // Tab each screen opens when the address names none (kept in step with the pages).
+  const DEFAULT_TAB = { '/purchases': 'orders', '/cash': 'accounts', '/stock': 'stock', '/invoices': 'invoices', '/wholesale': 'invoice', '/pos': 'invoice', '/staff': 'employees' };
+  const curTab = new URLSearchParams(loc.search).get('tab') || DEFAULT_TAB[loc.pathname] || null;
+  const linkActive = (path, siblings) => {
+    const [p, q] = path.split('?');
+    if (p !== loc.pathname) return false;
+    const want = q ? new URLSearchParams(q).get('tab') : null;
+    if (want) return curTab === want;
+    // A link without a tab is active unless another link of the same screen names the open tab.
+    return !curTab || !(siblings || []).some(s => s.path.startsWith(p + '?') && s.path.endsWith('tab=' + curTab));
+  };
+  const groupActive = (g) => (g.items ? g.items.some(i => linkActive(i.path, g.items)) : linkActive(g.path));
+  const [openGroups, setOpenGroups] = React.useState(() => { try { return JSON.parse(localStorage.getItem('erp_menu_open') || '{}'); } catch { return {}; } });
+  const toggleGroup = (key) => setOpenGroups(o => { const n = { ...o, [key]: !isOpen(key, o) }; try { localStorage.setItem('erp_menu_open', JSON.stringify(n)); } catch { /* ignore */ } return n; });
+  const isOpen = (key, o = openGroups) => (o[key] !== undefined ? o[key] : groups.find(g => g.key === key && groupActive(g)) !== undefined);
+  // The group of the screen now open always unfolds.
+  React.useEffect(() => {
+    const g = groups.find(x => x.items && groupActive(x));
+    if (g && openGroups[g.key] === false) setOpenGroups(o => ({ ...o, [g.key]: true }));
+  }, [loc.pathname, loc.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Admin screens are shown by right, not by old role.
-  const adminItems = [
-    { name: 'Users', icon: <UserCog size={18} />, path: '/users', show: can('user.view') },
-    { name: 'Roles & Permissions', icon: <ShieldCheck size={18} />, path: '/roles', show: canAny(['role.manage', 'user.access.edit']) },
-    { name: 'Warehouses', icon: <Warehouse size={18} />, path: '/warehouses', show: can('warehouse.view') },
-    { name: 'Change Password', icon: <KeyRound size={18} />, path: '/change-password', show: true },
-  ];
-
-  const filtered = [...erpItems.filter(i => i.show), ...menuItems.filter(i => i.roles.includes(role) && !isHiddenScreen(i.path)), ...adminItems.filter(i => i.show)];
+  // Wide screens: the menu is a bar across the top with drop-downs (same groups and options).
+  if (desktop) return <TopNav groups={groups} linkActive={linkActive} groupActive={groupActive} brand={brand} companyName={companyName} />;
 
   const sidebarStyle = {
     width: mini ? 80 : 260, height: 'calc(100vh - 32px)',
@@ -131,17 +181,53 @@ const Sidebar = ({ open, onClose }) => {
 
       <nav data-tour="nav" style={{ flex: 1, overflowY: 'auto', paddingRight: isRTL ? 0 : 4, paddingLeft: isRTL ? 4 : 0, scrollbarWidth: 'none' }}>
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {filtered.map(item => (
-            <li key={item.name}>
-              <NavLink to={item.path} onClick={onClose} title={mini ? item.name : undefined} aria-label={mini ? item.name : undefined} style={({ isActive }) => ({
-                display: 'flex', alignItems: 'center', justifyContent: mini ? 'center' : 'flex-start', gap: 10, padding: mini ? '11px 0' : '10px 14px', borderRadius: 12, textDecoration: 'none',
-                fontWeight: 700, fontSize: 14, background: isActive ? 'rgba(var(--theme-primary-rgb),0.08)' : 'transparent',
-                color: isActive ? 'var(--theme-primary)' : 'var(--text-muted)',
-              })}>
-                {item.icon}{!mini && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>}
-              </NavLink>
-            </li>
-          ))}
+          {groups.map(g => {
+            const active = groupActive(g);
+            const rowStyle = (on) => ({
+              display: 'flex', alignItems: 'center', justifyContent: mini ? 'center' : 'flex-start', gap: 10, width: '100%', padding: mini ? '11px 0' : '10px 14px', borderRadius: 12, textDecoration: 'none', border: 'none', cursor: 'pointer',
+              fontWeight: 700, fontSize: 14, fontFamily: 'inherit', textAlign: 'left', background: on ? 'rgba(var(--theme-primary-rgb),0.08)' : 'transparent',
+              color: on ? 'var(--theme-primary)' : 'var(--text-muted)',
+            });
+            if (!g.items) {
+              return (
+                <li key={g.key}>
+                  <Link to={g.path} onClick={onClose} data-testid={`nav-${g.key}`} title={mini ? g.name : undefined} aria-label={mini ? g.name : undefined} style={rowStyle(active)}>
+                    {g.icon}{!mini && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>}
+                  </Link>
+                </li>
+              );
+            }
+            // Narrow (icon) menu: the group icon opens its first screen.
+            if (mini) {
+              return (
+                <li key={g.key}>
+                  <Link to={g.items[0].path} data-testid={`nav-${g.key}`} title={g.name} aria-label={g.name} style={rowStyle(active)}>{g.icon}</Link>
+                </li>
+              );
+            }
+            const open = isOpen(g.key);
+            return (
+              <li key={g.key}>
+                <button type="button" data-testid={`nav-${g.key}`} aria-expanded={open} onClick={() => toggleGroup(g.key)} style={{ ...rowStyle(active && !open), color: active ? 'var(--theme-primary)' : 'var(--text-muted)' }}>
+                  {g.icon}<span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.name}</span>
+                  <ChevronDown size={15} style={{ transition: 'transform .15s', transform: open ? 'rotate(0deg)' : 'rotate(-90deg)', flex: 'none' }} />
+                </button>
+                {open && (
+                  <ul style={{ listStyle: 'none', margin: '2px 0 4px', padding: isRTL ? '0 22px 0 0' : '0 0 0 22px', display: 'flex', flexDirection: 'column', gap: 1, borderLeft: isRTL ? 'none' : '2px solid var(--border-main)', borderRight: isRTL ? '2px solid var(--border-main)' : 'none', marginLeft: isRTL ? 0 : 22, marginRight: isRTL ? 22 : 0 }}>
+                    {g.items.map(i => {
+                      const on = linkActive(i.path, g.items);
+                      return (
+                        <li key={i.path}>
+                          <Link to={i.path} onClick={onClose} aria-current={on ? 'page' : undefined} style={{ display: 'block', padding: '8px 12px', borderRadius: 10, textDecoration: 'none', fontWeight: on ? 800 : 600, fontSize: 13.5,
+                            background: on ? 'rgba(var(--theme-primary-rgb),0.08)' : 'transparent', color: on ? 'var(--theme-primary)' : 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{i.name}</Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
         </ul>
       </nav>
 

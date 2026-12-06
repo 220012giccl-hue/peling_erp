@@ -13,6 +13,7 @@ async function additiveSync(sequelize, models, transaction) {
     for (const [name, attr] of Object.entries(model.rawAttributes)) {
       const column = attr.field || name;
       if (existing[column]) continue;
+      if (attr.type && attr.type.key === 'VIRTUAL') continue; // not a real column (e.g. Employee.fullName)
       const def = { ...attr };
       delete def.primaryKey;
       delete def.unique; // added as an index below

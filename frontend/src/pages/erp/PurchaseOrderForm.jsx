@@ -95,7 +95,7 @@ const PurchaseOrderForm = () => {
                   {(suppliers.data || []).map(s => <option key={s.id} value={s.id}>{s.name}{s.city ? ` · ${s.city}` : ''}</option>)}
                 </select>
               </Field>
-              <Field label="Deliver to" hint="Head office can buy for a branch">
+              <Field label="Deliver to" hint="Warehouse that will receive these goods">
                 <select style={inputStyle} value={form.deliveryWarehouseId} onChange={e => setForm({ ...form, deliveryWarehouseId: e.target.value })}>
                   {(access.warehouses || []).map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
                 </select>

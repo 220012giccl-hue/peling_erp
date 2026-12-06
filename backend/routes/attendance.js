@@ -5,6 +5,8 @@ const { Op } = require('sequelize');
 const router = express.Router();
 const socket = require('../socket');
 const audit = require('../services/auditService');
+const attendanceService = require('../services/attendanceService');
+const bcrypt = require('bcryptjs');
 
 const MAX_FAILED_LOGINS = 5; // same as the sign-in screen
 const LOCK_MINUTES = 15;
@@ -85,39 +87,50 @@ router.post('/kiosk', async (req, res) => {
     if (!login || !supplied) return res.status(400).json({ message: 'Username and password are required' });
 
     const user = await User.findOne({ where: { [Op.or]: [{ email: login }, { phone: login }, { username: login }] } });
-    if (!user || !user.passwordHash) return res.status(401).json({ message: 'Invalid username or password' });
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
-      return res.status(423).json({ message: 'Account locked after too many wrong passwords. Try later or ask your admin to unlock.' });
+    let employee; let name;
+    if (user && user.passwordHash) {
+      if (user.lockedUntil && user.lockedUntil > new Date()) {
+        return res.status(423).json({ message: 'Account locked after too many wrong passwords. Try later or ask your admin to unlock.' });
+      }
+      if (!(await user.comparePassword(supplied))) {
+        const failed = (user.failedLoginCount || 0) + 1;
+        await user.update(failed >= MAX_FAILED_LOGINS
+          ? { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) }
+          : { failedLoginCount: failed });
+        return res.status(401).json({ message: 'Invalid username or password' });
+      }
+      if (user.isActive === false) return res.status(403).json({ message: 'Your account has been deactivated. Please contact administration.' });
+      if (user.failedLoginCount) await user.update({ failedLoginCount: 0 });
+      employee = await ensureEmployee(user);
+      name = user.name;
+    } else {
+      // Employee without sign-in: employee code + attendance PIN (set by the Owner on the staff page).
+      const emp = await Employee.findOne({ where: { empCode: login, userId: null } });
+      if (!emp || !emp.attendancePinHash || !(await bcrypt.compare(supplied, emp.attendancePinHash))) return res.status(401).json({ message: 'Invalid username or password' });
+      if (emp.status === 'resigned' || emp.status === 'inactive') return res.status(403).json({ message: 'This employee is not active. Please contact administration.' });
+      employee = emp;
+      name = `${emp.firstName} ${emp.lastName}`.trim();
     }
-    if (!(await user.comparePassword(supplied))) {
-      const failed = (user.failedLoginCount || 0) + 1;
-      await user.update(failed >= MAX_FAILED_LOGINS
-        ? { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) }
-        : { failedLoginCount: failed });
-      return res.status(401).json({ message: 'Invalid username or password' });
-    }
-    if (user.isActive === false) return res.status(403).json({ message: 'Your account has been deactivated. Please contact administration.' });
-    if (user.failedLoginCount) await user.update({ failedLoginCount: 0 });
-
-    const employee = await ensureEmployee(user);
-    const open = await Attendance.findOne({ where: { employeeId: employee.id, clockOut: null }, order: [['clockIn', 'DESC']] });
+    const auditUser = { user: { id: user?.id || null }, ip: req.ip };
     const now = new Date();
+    await attendanceService.closeStale(employee, await attendanceService.getRules(), now);
+    const open = await Attendance.findOne({ where: { employeeId: employee.id, clockOut: null }, order: [['clockIn', 'DESC']] });
 
     if (action === 'in') {
-      if (open) return res.status(409).json({ code: 'ALREADY_IN', name: user.name, clockIn: open.clockIn, message: `${user.name}, you are already checked in. Check out first.` });
-      const shift = await shiftFor(employee);
-      const { lateMinutes, status } = lateness(shift, now);
-      const row = await Attendance.create({ employeeId: employee.id, clockIn: now, status, lateMinutes, workShiftId: shift ? shift.id : null, notes: 'Landing page' });
+      if (open) return res.status(409).json({ code: 'ALREADY_IN', name, clockIn: open.clockIn, message: `${name}, you are already checked in. Check out first.` });
+      const { row } = await attendanceService.markIn(employee, 'kiosk', now);
+      if (!row.notes) await row.update({ notes: 'Landing page' });
       await emitActive();
-      await audit.log({ user: { id: user.id }, ip: req.ip }, { module: 'attendance', action: 'CHECK_IN', recordType: 'attendance', recordId: row.id });
-      return res.status(201).json({ status: 'checked_in', name: user.name, clockIn: row.clockIn, lateMinutes, message: `${user.name}, you are checked in.` });
+      await audit.log(auditUser, { module: 'attendance', action: 'CHECK_IN', recordType: 'attendance', recordId: row.id });
+      return res.status(201).json({ status: 'checked_in', name, clockIn: row.clockIn, lateMinutes: row.lateMinutes, message: `${name}, you are checked in.` });
     }
 
-    if (!open) return res.status(409).json({ code: 'NOT_IN', name: user.name, message: `${user.name}, you are not checked in. Check in first.` });
-    await finishShift(open, now);
-    await audit.log({ user: { id: user.id }, ip: req.ip }, { module: 'attendance', action: 'CHECK_OUT', recordType: 'attendance', recordId: open.id });
+    if (!open) return res.status(409).json({ code: 'NOT_IN', name, message: `${name}, you are not checked in. Check in first.` });
+    await attendanceService.markOut(employee, now);
+    await emitActive();
+    await audit.log(auditUser, { module: 'attendance', action: 'CHECK_OUT', recordType: 'attendance', recordId: open.id });
     const workedMinutes = Math.max(0, Math.round((now - new Date(open.clockIn)) / 60000));
-    res.json({ status: 'checked_out', name: user.name, clockIn: open.clockIn, clockOut: now, workedMinutes, message: `${user.name}, you are checked out.` });
+    res.json({ status: 'checked_out', name, clockIn: open.clockIn, clockOut: now, workedMinutes, message: `${name}, you are checked out.` });
   } catch (err) {
     console.error('Kiosk attendance error:', err);
     res.status(500).json({ message: 'Internal server error' });

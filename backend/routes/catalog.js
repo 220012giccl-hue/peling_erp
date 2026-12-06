@@ -3,7 +3,7 @@
 const express = require('express');
 const { Op } = require('sequelize');
 const {
-  Product, ProductVariant, VariantUnit, VariantPrice, Unit, Category, Brand, TaxRate, WarehouseStock, Warehouse,
+  Product, ProductVariant, VariantUnit, VariantPrice, Unit, Category, Brand, TaxRate, WarehouseStock, Warehouse, Setting,
 } = require('../models');
 const { auth } = require('../middleware/auth');
 const warehouseScope = require('../middleware/warehouseScope');
@@ -18,6 +18,9 @@ const router = express.Router();
 router.use(auth, warehouseScope);
 
 const canSetCommonPrice = (req) => req.user.isOwner || req.rights.permissions.has('price.manage');
+// Purchase price on the item form is a cost: only users who may see costs set it.
+const canCost = (req) => req.user.isOwner || req.rights.permissions.has('cost.view');
+const keepCost = (req) => { if (!canCost(req)) (req.body.variants || []).forEach(v => { delete v.purchasePrice; }); };
 const mayUseWarehouse = (req, id) => req.scope.warehouseIds === null || req.scope.warehouseIds.includes(id);
 
 // Item forms: branch prices only for the user's own warehouses. Common prices of an existing size need
@@ -33,22 +36,50 @@ router.post('/units', permit('product.create'), handle(async (req) => {
 }));
 
 router.get('/tax-rates', permit('product.view'), handle(() => TaxRate.findAll({ order: [['percent', 'ASC']] })));
+// Name required and unique, percent 0–100.
+const checkTax = async (body, id) => {
+  const name = body.name !== undefined ? String(body.name || '').trim() : undefined;
+  if (name !== undefined) {
+    if (!name) throw fail('Tax rate name is required');
+    const same = await TaxRate.findOne({ where: { name, ...(id ? { id: { [Op.ne]: id } } : {}) } });
+    if (same) throw fail(`A tax rate named "${name}" already exists`);
+  }
+  let percent;
+  if (body.percent !== undefined) {
+    percent = Number(body.percent);
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100) throw fail('Tax % must be between 0 and 100');
+  }
+  return { name, percent };
+};
 router.post('/tax-rates', permit('settings.manage'), handle(async (req) => {
-  const { name, percent, isDefault } = req.body;
+  const { isDefault } = req.body;
+  const { name, percent } = await checkTax({ name: req.body.name ?? '', percent: req.body.percent ?? 0 });
   return tx(async (t) => {
     if (isDefault) await TaxRate.update({ isDefault: false }, { where: {}, transaction: t });
-    return TaxRate.create({ name, percent: Number(percent || 0), isDefault: !!isDefault }, { transaction: t });
+    return TaxRate.create({ name, percent, isDefault: !!isDefault }, { transaction: t });
   });
 }));
 router.put('/tax-rates/:id', permit('settings.manage'), handle(async (req) => {
   const r = await TaxRate.findByPk(req.params.id);
   if (!r) throw fail('Tax rate not found', 404);
+  const checked = await checkTax(req.body, r.id);
   return tx(async (t) => {
     if (req.body.isDefault) await TaxRate.update({ isDefault: false }, { where: {}, transaction: t });
     const changes = {};
-    for (const f of ['name', 'percent', 'isDefault', 'isActive']) if (req.body[f] !== undefined) changes[f] = req.body[f];
+    for (const f of ['isDefault', 'isActive']) if (req.body[f] !== undefined) changes[f] = !!req.body[f];
+    if (checked.name !== undefined) changes.name = checked.name;
+    if (checked.percent !== undefined) changes.percent = checked.percent;
     return r.update(changes, { transaction: t });
   });
+}));
+// Remove: only a rate no item uses (old invoices keep their own tax amounts).
+router.delete('/tax-rates/:id', permit('settings.manage'), handle(async (req) => {
+  const r = await TaxRate.findByPk(req.params.id);
+  if (!r) throw fail('Tax rate not found', 404);
+  const used = await Product.count({ where: { taxRateId: r.id } });
+  if (used) throw fail(`"${r.name}" is used by ${used} item${used === 1 ? '' : 's'}. Change those items first, then remove it.`);
+  await r.destroy();
+  return { ok: true };
 }));
 
 router.get('/brands', permit('product.view'), handle(() => Brand.findAll({ order: [['name', 'ASC']] })));
@@ -99,7 +130,38 @@ router.get('/products/:id', permit('product.view'), handle(async (req) => {
   return protect(req, p);
 }));
 
+// Item types in use (paneling, hardware and any the owner typed), for the item form.
+// Types added from the item form are kept in setting 'catalog.itemTypes', so they stay in the list even before an item uses them.
+const ITEM_TYPES_KEY = 'catalog.itemTypes';
+const savedItemTypes = async () => {
+  const row = await Setting.findOne({ where: { warehouseId: null, key: ITEM_TYPES_KEY } });
+  let v = row ? row.value : [];
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = []; } }
+  return Array.isArray(v) ? v : [];
+};
+const normType = (t) => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+router.get('/item-types', permit('product.view'), handle(async () => {
+  const rows = await Product.findAll({ attributes: ['itemType'], where: { itemType: { [Op.ne]: null } }, group: ['itemType'], raw: true });
+  return [...new Set(['paneling', 'hardware', ...(await savedItemTypes()), ...rows.map(r => normType(r.itemType)).filter(Boolean)])];
+}));
+router.post('/item-types', permit('product.create'), handle(async (req) => {
+  const name = normType(req.body.name);
+  if (!name) throw fail('Type name is required');
+  if (name.length > 40) throw fail('Type name is too long (40 letters at most)');
+  const list = await savedItemTypes();
+  if (!list.includes(name)) {
+    const next = [...list, name];
+    const row = await Setting.findOne({ where: { warehouseId: null, key: ITEM_TYPES_KEY } });
+    if (row) await row.update({ value: next }); else await Setting.create({ warehouseId: null, key: ITEM_TYPES_KEY, value: next });
+  }
+  return { name };
+}));
+
+// The code a new item will get if none is typed.
+router.get('/next-code', permit('product.create'), handle(async () => ({ code: await catalogService.nextItemCode() })));
+
 router.post('/products', permit('product.create'), handle(async (req) => {
+  keepCost(req);
   (req.body.variants || []).forEach(v => { v.prices = allowedPrices(req, { prices: v.prices }); });
   const product = await tx(async (t) => {
     const p = await catalogService.createProduct(req.body, req.user.id, t);
@@ -110,6 +172,7 @@ router.post('/products', permit('product.create'), handle(async (req) => {
 }));
 
 router.put('/products/:id', permit('product.edit'), handle(async (req) => {
+  keepCost(req);
   (req.body.variants || []).forEach(v => { v.prices = allowedPrices(req, v); });
   await tx(async (t) => {
     await catalogService.updateProduct(req.params.id, req.body, req.user.id, t);
@@ -215,7 +278,7 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
       if (text(r[k]) && !['mm', 'cm', 'in', 'ft', 'm'].includes(text(r[k]).toLowerCase())) problems.push(`${k === 'lengthUnit' ? 'Length unit' : 'Width unit'} must be ft, in, mm, cm or m`);
       else if (text(r[k])) r[k] = text(r[k]).toLowerCase();
     }
-    if (r.itemType && !['paneling', 'hardware'].includes(text(r.itemType).toLowerCase())) problems.push('Item type must be paneling or hardware');
+    if (r.itemType && text(r.itemType).length > 40) problems.push('Item type is longer than 40 letters');
     else if (r.itemType) r.itemType = text(r.itemType).toLowerCase();
     if (!text(r.itemName)) problems.unshift('Item name is missing');
     if (problems.length) { errors.push({ row: r._row, label: text(r.itemName), message: problems.join('. ') }); badRows.add(r._row); }
@@ -264,11 +327,17 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
             units: hasPack ? [{ unitCode: pack, factor: Number(r.pcsPerPack) }] : [],
             prices,
             _opening: r.openingStock || {}, _cost: Number(r.purchasePrice || 0), // purchase price per piece
+            ...(Number(r.purchasePrice) > 0 && canCost(req) ? { purchasePrice: Number(r.purchasePrice) } : {}),
           };
         });
         // Existing item (same name/code): update prices, min stock and sizes. Opening stock goes to new sizes, and to
         // an existing size only in a warehouse where it has no stock yet (export zero-stock items, fill, import back).
-        const existing = await Product.findOne({ where: { code: catalogService.productCode(String(first.itemName).trim()) }, include: [{ model: ProductVariant, as: 'Variants' }], transaction: t });
+        // Same item = same item code (if the file has one), else the same name (new items get series codes),
+        // else the old name-based code.
+        const nm = String(first.itemName).trim();
+        const byWhere = async (where) => Product.findOne({ where, include: [{ model: ProductVariant, as: 'Variants' }], transaction: t });
+        const existing = (text(first.itemCode) ? await byWhere({ code: catalogService.productCode(text(first.itemCode)) }) : null)
+          || await byWhere({ name: nm, code: { [Op.ne]: null } }) || await byWhere({ code: catalogService.productCode(nm) });
         const isNewSize = variants.map(() => true);
         let product;
         if (existing) {
@@ -298,7 +367,7 @@ router.post('/products/import', permit('product.import'), handle(async (req) => 
           if (skipped) notes.push(`${first.itemName}: stock ignored for ${skipped} size/warehouse(s) that already have stock — use a stock adjustment to change it`);
         } else {
           product = await catalogService.createProduct({
-            name: String(first.itemName).trim(), itemType: first.itemType || 'paneling', categoryId: category?.id,
+            code: text(first.itemCode) || undefined, name: String(first.itemName).trim(), itemType: first.itemType || 'paneling', categoryId: category?.id,
             designName: first.design, colour: first.colour, variants,
           }, req.user.id, t);
         }

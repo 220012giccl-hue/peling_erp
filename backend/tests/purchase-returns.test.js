@@ -190,3 +190,51 @@ test('a return on a credit invoice says how much came off the credit; the paid p
   expect(got2.message).toMatch(/kept as the customer's balance \(no cash refund\)\.$/);
   expect(got2.message).not.toMatch(/deducted/);
 });
+
+test('the purchase list carries the value returned against each purchase (partly / fully returned mark)', async () => {
+  const bill = ok(await api().post('/api/purchase/bills').set(as('owner')).send({ supplierId: ids.supplier, supplierBillNo: 'RET-MARK-1', direct: true, items: [item(10, { rate: 400 })] }), 'bill');
+  const listed = async () => (ok(await api().get('/api/purchase/bills').set(as('owner')), 'list')).find(b => b.id === bill.id);
+  expect(Number((await listed()).returnedAmount)).toBe(0);
+  ok(await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'damaged', items: [item(4, { rate: 400 })] }), 'return 4');
+  expect(Number((await listed()).returnedAmount)).toBe(1600);
+  ok(await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'damaged', items: [item(6, { rate: 400 })] }), 'return 6');
+  const b = await listed();
+  expect(Number(b.returnedAmount)).toBe(Number(b.grandTotal));
+  // nothing is left of that purchase now
+  const left = ok(await api().get(`/api/purchase/bills/${bill.id}/returnable`).set(as('owner')), 'returnable');
+  expect([left.docNo, left.lines[0].leftQty, left.lines[0].rate]).toEqual([bill.docNo, 0, 400]);
+  const over = await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'again', items: [item(1, { rate: 400 })] });
+  expect([over.status, over.body.message]).toEqual([400, expect.stringMatching(new RegExp(`only 0 pcs are left to return from purchase ${bill.docNo}`))]);
+  // open return (no purchase) is still allowed
+  ok(await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, reason: 'open', items: [item(1, { rate: 400 })] }), 'open return');
+});
+
+test('return against a purchase: only its items, up to what is left', async () => {
+  const bill = ok(await api().post('/api/purchase/bills').set(as('owner')).send({ supplierId: ids.supplier, supplierBillNo: 'RET-LEFT-1', direct: true, items: [item(5, { rate: 400 })] }), 'bill');
+  ok(await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'broken', items: [item(2, { rate: 400 })] }), 'return 2');
+  const left = ok(await api().get(`/api/purchase/bills/${bill.id}/returnable`).set(as('owner')), 'returnable');
+  expect([left.lines[0].boughtQty, left.lines[0].returnedPcs, left.lines[0].leftQty]).toEqual([5, 2, 3]);
+  const over = await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'x', items: [item(4, { rate: 400 })] });
+  expect(over.body.message).toMatch(/only 3 pcs are left to return/);
+  const list = ok(await api().get('/api/purchase/returns').set(as('owner')), 'returns');
+  expect(list.find(r => r.purchaseBillId === bill.id).Bill.docNo).toBe(bill.docNo);
+});
+
+test('a purchase, a purchase return and a sale return each open on their own (View / Print), with lines and the maker', async () => {
+  const bill = ok(await api().post('/api/purchase/bills').set(as('owner')).send({ supplierId: ids.supplier, supplierBillNo: 'VIEW-1', direct: true, items: [item(3, { rate: 400 })] }), 'bill');
+  const b = ok(await api().get(`/api/purchase/bills/${bill.id}`).set(as('owner')), 'bill view');
+  expect([b.docNo, b.supplierBillNo, b.Supplier.name, b.Items.length, Number(b.Items[0].qty)]).toEqual([bill.docNo, 'VIEW-1', 'PR Supplier', 1, 3]);
+  expect(b.Creator?.name).toBeTruthy();
+  expect(b.Warehouse?.code).toBeTruthy();
+  const pr = ok(await api().post('/api/purchase/returns').set(as('owner')).send({ supplierId: ids.supplier, purchaseBillId: bill.id, reason: 'broken', items: [item(1, { rate: 400 })] }), 'preturn');
+  const r = ok(await api().get(`/api/purchase/returns/${pr.id}`).set(as('owner')), 'preturn view');
+  expect([r.Bill.docNo, r.reason, r.Items.length, Number(r.totalAmount)]).toEqual([bill.docNo, 'broken', 1, 400]);
+  expect(r.Creator?.name).toBeTruthy();
+  const inv = await creditSale(ids.c, 2);
+  const full = ok(await api().get(`/api/selling/invoices/${inv.id}`).set(as('owner')), 'invoice');
+  const sr = ok(await api().post('/api/selling/returns').set(as('owner')).send({ invoiceId: inv.id, reason: 'not needed', refund: false, items: [{ invoiceItemId: full.Items[0].id, qty: 1 }] }), 'sreturn');
+  const s = ok(await api().get(`/api/selling/returns/${sr.id}`).set(as('owner')), 'sreturn view');
+  expect([s.Invoice.docNo, s.Customer.name, s.reason, s.Items.length]).toEqual([full.docNo, 'PR Customer', 'not needed', 1]);
+  expect(s.Customer.portalPasswordHash).toBeUndefined();
+  expect((await api().get('/api/purchase/bills/00000000-0000-0000-0000-000000000000').set(as('owner'))).status).toBe(404);
+});

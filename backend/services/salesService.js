@@ -24,7 +24,8 @@ async function walkIn(transaction) {
 // Prices and checks every line. Returns { lines, totals, warnings, needs } without saving.
 // items: [{ variantId, unitId, qty, rate?, discountPercent?, discountAmount?, saleOrderItemId? }]
 // passLines (server only): for billing delivery passes, the rate, tax, cost and pieces already fixed on the passes, one per item.
-async function priceLines({ user, warehouseId, saleType, items, approvals = {}, quoted = {}, passLines }, transaction) {
+// freeRate: a quotation (owner decision: whoever makes the quotation may type the price; the below-cost block still applies).
+async function priceLines({ user, warehouseId, saleType, items, approvals = {}, quoted = {}, passLines, freeRate = false }, transaction) {
   const eff = await permissionService.getEffective(user, warehouseId);
   const can = (c) => eff.permissions.has(c);
   const maxDisc = eff.unlimited ? 100 : (eff.limits[`discount.${saleType}.maxPercent`] ?? 0);
@@ -55,7 +56,7 @@ async function priceLines({ user, warehouseId, saleType, items, approvals = {}, 
     const typed = raw.rate !== undefined && raw.rate !== null && raw.rate !== '';
     const wanted = typed ? raw.rate : quotedRate;
     if (wanted !== undefined && toP(wanted) !== toP(listRate)) {
-      if (!can('sale.priceOverride') && (quotedRate === undefined || toP(wanted) !== toP(quotedRate))) throw fail('You cannot change the price on a line', 403);
+      if (!freeRate && !can('sale.priceOverride') && (quotedRate === undefined || toP(wanted) !== toP(quotedRate))) throw fail('You cannot change the price on a line', 403);
       rate = Number(wanted);
       priceSource = 'manual';
     }

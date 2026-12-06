@@ -1,9 +1,9 @@
 // Customer / supplier statement with running balance (current warehouse or all).
 import React, { useState } from 'react';
 import { erp } from '../../api';
-import { Printer } from 'lucide-react';
+import { Printer, Eye } from 'lucide-react';
 import { Modal, Button, inputStyle } from '../ui';
-import { Table, useLoad, money, dateTimeFmt, printPage } from './common';
+import { Table, useLoad, money, dateTimeFmt, printPage, viewPage } from './common';
 
 const PartyLedger = ({ type, party, onClose }) => {
   const [from, setFrom] = useState('');
@@ -15,6 +15,7 @@ const PartyLedger = ({ type, party, onClose }) => {
         <input type="date" style={{ ...inputStyle, width: 170 }} value={from} onChange={e => setFrom(e.target.value)} />
         <input type="date" style={{ ...inputStyle, width: 170 }} value={to} onChange={e => setTo(e.target.value)} />
         <span style={{ marginLeft: 'auto', fontWeight: 800 }}>Opening {money(l.data?.opening)} · Closing {money(l.data?.closing)}</span>
+        <Button variant="ghost" onClick={() => viewPage(`/print/statement/${party.id}?${new URLSearchParams({ type, name: party.name, ...(from ? { from } : {}), ...(to ? { to } : {}) })}`)}><Eye size={15} /> View</Button>
         <Button variant="ghost" onClick={() => printPage(`/print/statement/${party.id}?${new URLSearchParams({ type, name: party.name, ...(from ? { from } : {}), ...(to ? { to } : {}) })}`)}><Printer size={15} /> Print</Button>
       </div>
       <Table rows={l.data?.entries || []} columns={[

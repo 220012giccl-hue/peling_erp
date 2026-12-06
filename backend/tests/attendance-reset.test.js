@@ -49,7 +49,8 @@ test('landing attendance: check in, refused while checked in, check out; many pe
 
   const user = await User.findOne({ where: { email: 'att-ali@test.local' } });
   expect(await UserSession.count({ where: { userId: user.id } })).toBe(0); // the kiosk never makes a session
-  expect(await Attendance.count({ where: { notes: 'Landing page' } })).toBe(3); // Ali twice, Sara once
+  expect(await Attendance.count({ where: { notes: 'Landing page' } })).toBe(2); // one working day each: Ali's second check-in reopens his day
+  expect((await Attendance.findOne({ where: { notes: 'Landing page', clockOut: null, source: 'kiosk' }, order: [['clockIn', 'ASC']] }))).toBeTruthy();
 });
 
 test('landing attendance: wrong password and missing fields are refused without saying which part was wrong', async () => {

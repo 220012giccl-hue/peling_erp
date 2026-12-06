@@ -42,7 +42,11 @@ const Attendance = sequelize.define('Attendance', {
   },
   notes: {
     type: DataTypes.TEXT,
-  }
+  },
+  // migration 014: the working day (Pakistan date) and how it was marked: login, kiosk or manual (owner)
+  workDate: { type: DataTypes.DATEONLY, allowNull: true },
+  source: { type: DataTypes.STRING(12), allowNull: true },
+  missedSignOut: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
 }, {
   tableName: 'attendance',
   freezeTableName: true,

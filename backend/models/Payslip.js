@@ -32,6 +32,7 @@ const Payslip = sequelize.define('Payslip', {
     type: DataTypes.DECIMAL(12, 2),
     allowNull: false,
   },
+  details: { type: DataTypes.TEXT, allowNull: true }, // JSON: days, cuts, overtime (migration 014)
   status: {
     type: DataTypes.ENUM('unpaid', 'paid', 'voided'),
     defaultValue: 'unpaid',

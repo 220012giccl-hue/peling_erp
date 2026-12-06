@@ -20,7 +20,7 @@ beforeAll(async () => {
   tok.owner = await login('owner@test.local', 'Owner12345');
   ids.w = ok(await api().post('/api/warehouses').set({ Authorization: `Bearer ${tok.owner}` }).send({ code: 'BON', name: 'Bonus Test', type: 'both' }), 'w').id;
   const role = await Role.findOne({ where: { code: 'purchase_officer' } });
-  ok(await api().post('/api/users').set({ Authorization: `Bearer ${tok.owner}` }).send({ name: 'Bonus buyer', email: 'bon-buyer@test.local', phone: '03170000001', password: 'Pass12345', assignments: [{ warehouseId: ids.w, roleId: role.id }] }), 'buyer');
+  ok(await api().post('/api/users').set({ Authorization: `Bearer ${tok.owner}` }).send({ name: 'Bonus buyer', email: 'bon-buyer@test.local', phone: '03200000001', password: 'Pass12345', assignments: [{ warehouseId: ids.w, roleId: role.id }] }), 'buyer');
   await User.update({ mustChangePassword: false }, { where: { email: 'bon-buyer@test.local' } });
   tok.buyer = await login('bon-buyer@test.local', 'Pass12345');
   ids.pcs = (await Unit.findOne({ where: { code: 'pcs' } })).id;
@@ -104,7 +104,7 @@ test('a code or barcode already used says which item has it', async () => {
 
 test('first-login password change can be skipped', async () => {
   const role = await Role.findOne({ where: { code: 'cashier' } });
-  ok(await api().post('/api/users').set({ Authorization: `Bearer ${tok.owner}` }).send({ name: 'Skip user', email: 'bon-skip@test.local', phone: '03170000002', password: 'Pass12345', assignments: [{ warehouseId: ids.w, roleId: role.id }] }), 'user');
+  ok(await api().post('/api/users').set({ Authorization: `Bearer ${tok.owner}` }).send({ name: 'Skip user', email: 'bon-skip@test.local', phone: '03200000002', password: 'Pass12345', assignments: [{ warehouseId: ids.w, roleId: role.id }] }), 'user');
   const t = await login('bon-skip@test.local', 'Pass12345');
   const blocked = await api().get('/api/stock').set({ Authorization: `Bearer ${t}`, 'X-Warehouse-Id': ids.w });
   expect(blocked.status).toBe(403);
@@ -123,4 +123,30 @@ test('item import puts stock on an existing size only where it has none', async 
   const again = ok(await api().post('/api/catalog/products/import').set(as('owner')).send({ rows: [row] }), 'import 2');
   expect(Number((await stockRow(zv.id)).qty)).toBe(40); // has stock now: left alone
   expect(again.notes.join(' ')).toMatch(/already have stock/);
+});
+
+test('item code: the next code in the series by default, a typed code must be free; any item type; purchase price is a floor', async () => {
+  const next = ok(await api().get('/api/catalog/next-code').set(as('owner')), 'next').code;
+  expect(next).toMatch(/^ITM-\d{5}$/);
+  const a = ok(await api().post('/api/catalog/products').set(as('owner')).send({ name: 'Series Panel A', itemType: 'Ceiling Sheet',
+    variants: [{ purchasePrice: 300, prices: [{ unitCode: 'pcs', priceType: 'retail', price: 450 }] }] }), 'a');
+  expect(a.code).toBe(next);
+  expect(a.itemType).toBe('ceiling sheet');
+  expect(Number(a.Variants[0].purchasePrice)).toBe(300);
+  const b = ok(await api().post('/api/catalog/products').set(as('owner')).send({ name: 'Series Panel B', variants: [{}] }), 'b');
+  expect(b.code).toBe(`ITM-${String(Number(next.slice(4)) + 1).padStart(5, '0')}`);
+  const typed = ok(await api().post('/api/catalog/products').set(as('owner')).send({ name: 'Typed Code Panel', code: 'gx-77', variants: [{}] }), 'typed');
+  expect(typed.code).toBe('GX-77');
+  const dup = await api().post('/api/catalog/products').set(as('owner')).send({ name: 'Other Panel', code: 'GX-77', variants: [{}] });
+  expect(dup.status).toBe(400);
+  expect(dup.body.message).toBe('Item code "GX-77" is already used by Typed Code Panel. Type a different code, or leave it empty for the next number in the series.');
+  const types = ok(await api().get('/api/catalog/item-types').set(as('owner')), 'types');
+  expect(types).toEqual(expect.arrayContaining(['paneling', 'hardware', 'ceiling sheet']));
+  // sale price at or below the purchase price is refused
+  const low = await api().post('/api/catalog/products').set(as('owner')).send({ name: 'Low Price Panel', variants: [{ purchasePrice: 500, prices: [{ unitCode: 'pcs', priceType: 'retail', price: 500 }] }] });
+  expect(low.status).toBe(400);
+  expect(low.body.message).toMatch(/Retail price per pcs Rs 500 must be above the purchase price of Rs 500 per pcs/);
+  // a never-bought item: the purchase order rate comes from the item's purchase price
+  const rates = ok(await api().get(`/api/purchase/last-rates?variantIds=${a.Variants[0].id}`).set(as('owner')), 'rates');
+  expect(rates[a.Variants[0].id]).toEqual({ ratePcs: 300, source: 'item' });
 });

@@ -161,7 +161,7 @@ test('item import: the check saves nothing (not even a new category); an item wi
     { _row: 3, itemName: 'Import Check Panel', length: 9, lengthUnit: 'ft', width: 8, widthUnit: 'in', retailPiece: 800 },
     { _row: 4, itemName: 'Import Bad Panel', length: 9, lengthUnit: 'yards', retailPiece: 'cheap' },
     { _row: 5, itemName: 'Import Bad Panel', length: 10, lengthUnit: 'ft', retailPiece: 100 },
-    { _row: 6, itemName: 'Import Bad Type', itemType: 'furniture' },
+    { _row: 6, itemName: 'Import Bad Type', itemType: 'x'.repeat(41) },
   ];
   const check = ok(await imp('/api/catalog/products/import', rows, 'owner', true), 'check');
   expect([check.dryRun, check.created]).toEqual([true, 1]);
@@ -169,7 +169,7 @@ test('item import: the check saves nothing (not even a new category); an item wi
   expect(Object.fromEntries(check.errors.map(e => [e.row, e.message]))).toEqual({
     4: 'Retail piece must be a number. Length unit must be ft, in, mm, cm or m',
     5: 'Not imported, because another row of the same item has an error',
-    6: 'Item type must be paneling or hardware',
+    6: 'Item type is longer than 40 letters',
   });
   expect(await Product.count({ where: { name: 'Import Check Panel' } })).toBe(0);
   expect(await Category.count({ where: { name: 'Import Check Category' } })).toBe(0);
